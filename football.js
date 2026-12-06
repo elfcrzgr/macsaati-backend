@@ -1,3 +1,4 @@
+console.log("🧩 SÜRÜM: 2026-12-08 koruma-v1 | pid:", process.pid);
 const fs = require('fs');
 const admin = require('firebase-admin');
 const apn = require('apn');
@@ -756,6 +757,11 @@ function normalizeStatus(attr, startMs) {
         return { status: 'finished', code: 100, label: 'MS', min: 90 };
     }
 
+    if (startMs - Date.now() > 30 * 60000 && !['F','FT','AET','PEN_RES','AP'].includes(raw)) {
+    return { status: 'notstarted', code: 0, label: '', min: 0 };
+}
+    
+    
     // 3. DEVRE ARASI (Sadece FotMob "HT" statüsü yolladıysa)
     if (raw === 'HT' || String(attr.sId) === '10') {
         return { status: 'inprogress', code: 31, label: 'İY', min: 45 };
@@ -772,10 +778,22 @@ function normalizeStatus(attr, startMs) {
     }
 
     // --- BURADAN İTİBAREN CANLI KRONOMETRE (Sıfır tahmin, sıfır sınır) ---
-    const gsMs = parseGameStart(attr.gs);   // 1. Yarı Başlama Damgası
-    const shsMs = parseGameStart(attr.shs); // 2. Yarı Başlama Damgası
-    const eh1Ms = parseGameStart(attr.eh1); // 1. Uzatma Başlama Damgası
-    const eh2Ms = parseGameStart(attr.eh2); // 2. Uzatma Başlama Damgası
+    
+    
+    const HOUR = 3600000;
+// Damga ancak maçın planlanan başlangıcına yakınsa ve gelecekte değilse geçerlidir
+const valid = (ms, maxAgeMs) => {
+    if (!ms) return null;
+    const age = Date.now() - ms;
+    if (age < -60000 || age > maxAgeMs) return null;      // gelecekte ya da çok eski
+    if (Math.abs(ms - startMs) > 4 * HOUR) return null;   // planlanan saatten çok uzak
+    return ms;
+};
+const gsMs  = valid(parseGameStart(attr.gs),  3 * HOUR);  // 1. yarı
+const shsMs = valid(parseGameStart(attr.shs), 2.5 * HOUR); // 2. yarı
+const eh1Ms = valid(parseGameStart(attr.eh1), 2 * HOUR);  // 1. uzatma
+const eh2Ms = valid(parseGameStart(attr.eh2), 1 * HOUR);  // 2. uzatma
+
     
     // FotMob'un yolladığı resmi ilave süreler
     const ijtParts = String(attr.ijt ?? '').split(',').map(x => parseInt(x, 10) || 0);
@@ -913,7 +931,7 @@ async function fetchFotMobMatches(dateStr) {
                             hScoreRaw: attr.hScore,
                             aScoreRaw: attr.aScore,
                             st,
-                            actualStartMs: parseGameStart(attr.shs) || parseGameStart(attr.gs),
+                          actualStartMs: (st.status === 'inprogress') ? (parseGameStart(attr.shs) || parseGameStart(attr.gs)) : null,
                             date, time, startMs
                         });
                     });
