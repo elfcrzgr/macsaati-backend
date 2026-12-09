@@ -913,7 +913,10 @@ async function fetchFotMobMatches(dateStr) {
                         const time = sd.toLocaleTimeString('en-GB', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
                         const st = normalizeStatus(attr, startMs);
-                        if (st.status === 'canceled' || st.status === 'postponed') return;
+                       if (st.status === 'canceled' || st.status === 'postponed') {
+                        console.log(`🚫 [ELENDİ] ${attr.hTeam}-${attr.aTeam} | ${JSON.stringify(attr)}`);
+                        return;
+                        }
 
                         if (DEBUG_UNKNOWN && st.status === 'inprogress' && Date.now() - lastLiveRawLog > 55000) {
                             lastLiveRawLog = Date.now();
