@@ -1,3 +1,8 @@
+const _origLog = console.log.bind(console);
+const _origErr = console.error.bind(console);
+const _ts = () => new Date().toLocaleTimeString('tr-TR', { timeZone: 'Europe/Istanbul', hour12: false });
+console.log = (...a) => _origLog(`[${_ts()}]`, ...a);
+console.error = (...a) => _origErr(`[${_ts()}]`, ...a);
 console.log("🧩 SÜRÜM: 2026-12-08 koruma-v1 | pid:", process.pid);
 const fs = require('fs');
 const admin = require('firebase-admin');
@@ -1659,7 +1664,7 @@ async function main() {
 
             // 🐢 Detaylı tarama: -1 .. +2 gün
             if (lastPeriodicUpdate < activeTarget || forceUpdateDueToBroadcasters) {
-                console.log("\n🔄 [PERİYODİK / ZORUNLU] Detaylı Tarama Başlıyor...");
+               console.log("\n🔄 [SORGU] Detaylı 4 günlük tarama başlıyor");
                 const days4 = [getTRDate(-1), getTRDate(0), getTRDate(1), getTRDate(2)];
                 const result = await withTimeout(updateFootball(days4, false), 150000, 'Detaylı tarama');
                 applyResult(result);
@@ -1674,8 +1679,8 @@ async function main() {
             const isUpcoming = () => sportUpdateStatus.nextMatchTime && Date.now() >= (sportUpdateStatus.nextMatchTime - MINUTE_MS * 6);
 
             if ((sportUpdateStatus.hasLiveMatch || isUpcoming()) && Date.now() >= nextLiveScanAt - 1500) {
-                console.log(sportUpdateStatus.hasLiveMatch ? "\n⚽ [HIZLI DÖNGÜ] Canlı futbol maçı var!" : "\n⏰ [FUTBOL YAKLAŞAN] Yaklaşan maç vakti!");
-                const scanStart = Date.now();
+                console.log(sportUpdateStatus.hasLiveMatch ? "\n⚽ [SORGU] Canlı maç var, sorgu atılıyor" : "\n⏰ [SORGU] Yaklaşan maç, sorgu atılıyor");
+                 const scanStart = Date.now();
                 const result = await withTimeout(updateFootball(quickScanDates, true), 90000, 'Hızlı tarama');
                 sportUpdateStatus.lastQuickUpdate = scanStart;
                 applyResult(result);
@@ -1696,6 +1701,7 @@ async function main() {
 
             expectedWake = Date.now() + sleepTime;
             await new Promise(r => setTimeout(r, sleepTime));
+            console.log("⏰ [UYANDI] Döngü devam ediyor");
 
         } catch (e) {
             console.error("🚨 Hata:", e.message);
