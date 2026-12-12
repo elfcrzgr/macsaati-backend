@@ -3,6 +3,18 @@
     "title": "📅 BUGÜN (12 ARALIK)",
     "matches": [
       {
+        "saat": "07:00",
+        "spor": "Futbol",
+        "mac": "Auckland FC - Sydney FC",
+        "yayin": "A-Leagues Youtube"
+      },
+      {
+        "saat": "09:00",
+        "spor": "Futbol",
+        "mac": "CC Mariners - Brisbane Roar",
+        "yayin": "A-Leagues Youtube"
+      },
+      {
         "saat": "13:00",
         "spor": "Futbol",
         "mac": "Kastamonuspor - Gebzespor",
@@ -37,6 +49,12 @@
         "spor": "Futbol",
         "mac": "Adanaspor - Karaman FK",
         "yayin": "Tivibu Spor 2"
+      },
+      {
+        "saat": "13:00",
+        "spor": "Futbol",
+        "mac": "Fenerbahçe SK - Başakşehir",
+        "yayin": "FB TV"
       },
       {
         "saat": "13:30",
@@ -183,48 +201,6 @@
         "yayin": "S Sport Plus"
       },
       {
-        "saat": "23:00",
-        "spor": "Futbol",
-        "mac": "Liverpool - Bournemouth",
-        "yayin": "S Sport Plus"
-      },
-      {
-        "saat": "23:00",
-        "spor": "Futbol",
-        "mac": "Bayern Munich - Barcelona",
-        "yayin": "Yayın Yok"
-      },
-      {
-        "saat": "23:00",
-        "spor": "Futbol",
-        "mac": "Inter - Arsenal",
-        "yayin": "Yayın Yok"
-      },
-      {
-        "saat": "23:00",
-        "spor": "Futbol",
-        "mac": "Koge - Benfica",
-        "yayin": "Yayın Yok"
-      },
-      {
-        "saat": "23:00",
-        "spor": "Futbol",
-        "mac": "Leuven - Chelsea",
-        "yayin": "Yayın Yok"
-      },
-      {
-        "saat": "23:00",
-        "spor": "Futbol",
-        "mac": "Olympique Lyon - Hacken",
-        "yayin": "Yayın Yok"
-      },
-      {
-        "saat": "23:00",
-        "spor": "Futbol",
-        "mac": "PSV Eindhoven - Vitesse",
-        "yayin": "S Sport Plus"
-      },
-      {
         "saat": "04:00",
         "spor": "Basketbol",
         "mac": "Boston Celtics - SA Spurs",
@@ -277,6 +253,12 @@
         "spor": "Basketbol",
         "mac": "Konya Gelişim - Egospor",
         "yayin": "TBF TV Youtube"
+      },
+      {
+        "saat": "15:00",
+        "spor": "Basketbol",
+        "mac": "Fenerbahçe SK - Beşiktaş",
+        "yayin": "FB TV"
       },
       {
         "saat": "15:30",
@@ -391,6 +373,12 @@
         "spor": "Basketbol",
         "mac": "Trefl Sopot - Start Lublin",
         "yayin": "Polonya Basketbol Ligi Youtube"
+      },
+      {
+        "saat": "22:30",
+        "spor": "Basketbol",
+        "mac": "Roma - Napoli",
+        "yayin": "İtalya Basketbol Ligi Youtube"
       },
       {
         "saat": "23:00",
@@ -623,7 +611,7 @@
       {
         "saat": "22:30",
         "spor": "Basketbol",
-        "mac": "Valencia - Dubai Basket",
+        "mac": "Valencia - Dubai Basket Canlıbasketbol yayınları",
         "yayin": "S Sport Plus"
       },
       {
@@ -677,7 +665,7 @@
       {
         "saat": "19:00",
         "spor": "Basketbol",
-        "mac": "Fenerbahçe SK - Bourges Basket Canlıbasketbol yayınları",
+        "mac": "Fenerbahçe SK - Bourges Basket",
         "yayin": "EuroLeague Women Youtube"
       },
       {
@@ -719,7 +707,7 @@
       {
         "saat": "19:30",
         "spor": "Basketbol",
-        "mac": "Körfez Basket - Valmiera Glass",
+        "mac": "Körfez Basket - Valmiera Glass Canlıbasketbol yayınları",
         "yayin": "FIBA TV"
       },
       {
@@ -732,12 +720,6 @@
         "saat": "20:00",
         "spor": "Basketbol",
         "mac": "Pardubice - Juventus",
-        "yayin": "Yayın Yok"
-      },
-      {
-        "saat": "20:00",
-        "spor": "Basketbol",
-        "mac": "Falco Szombathely - Antwerp Giants",
         "yayin": "Yayın Yok"
       },
       {
@@ -780,12 +762,6 @@
         "saat": "20:00",
         "spor": "Basketbol",
         "mac": "Promitheas - KK Split",
-        "yayin": "FIBA TV"
-      },
-      {
-        "saat": "20:00",
-        "spor": "Basketbol",
-        "mac": "Rilski Sportist - SCMU Craiova",
         "yayin": "FIBA TV"
       }
     ]
@@ -833,13 +809,25 @@
         "saat": "13:00",
         "spor": "Futbol",
         "mac": "Galatasaray - Beşiktaş",
-        "yayin": "Galatasaray Youtube"
+        "yayin": "TFF Youtube"
       },
       {
         "saat": "13:00",
         "spor": "Futbol",
         "mac": "Trabzonspor - Fenerbahçe SK",
-        "yayin": "Yayın Yok"
+        "yayin": "TFF Youtube"
+      },
+      {
+        "saat": "13:00",
+        "spor": "Futbol",
+        "mac": "Antalyaspor - Şile Bilgidoğa",
+        "yayin": "TFF Youtube"
+      },
+      {
+        "saat": "13:00",
+        "spor": "Futbol",
+        "mac": "Amedspor - Yüksekova Spor",
+        "yayin": "TFF Youtube"
       },
       {
         "saat": "13:30",
@@ -1223,7 +1211,7 @@
         "saat": "20:15",
         "spor": "Basketbol",
         "mac": "Bologna - Udine",
-        "yayin": "Euroleague TV"
+        "yayin": "İtalya Basketbol Ligi Youtube / Euroleague TV"
       },
       {
         "saat": "21:00",
