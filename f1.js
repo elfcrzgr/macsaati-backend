@@ -90,73 +90,107 @@ async function fetchData(url) {
 }
 
 // =========================================================================
-// 🏎️ FORMULA 1 GÜNCELLEME
+// 🏎️ FORMULA 1 GÜNCELLEME (OTOMATİK SEZON GEÇİŞLİ)
 // =========================================================================
+function parseRacesToEvents(races) {
+    const finalEvents = [];
+    const countryToCode = {
+        "Bahrain": "bh", "Saudi Arabia": "sa", "Australia": "au", "Japan": "jp",
+        "China": "cn", "USA": "us", "United States": "us", "Italy": "it",
+        "Monaco": "mc", "Canada": "ca", "Spain": "es", "Austria": "at",
+        "UK": "gb", "Hungary": "hu", "Belgium": "be", "Netherlands": "nl",
+        "Azerbaijan": "az", "Singapore": "sg", "Mexico": "mx", "Brazil": "br",
+        "Qatar": "qa", "UAE": "ae"
+    };
+
+    races.forEach(race => {
+        const circuitId = race.Circuit.circuitId;
+        const countryName = race.Circuit.Location.country;
+        const stats = CIRCUIT_DETAILS[circuitId] || { laps: "-", length: "-", record: "-" };
+        let flagCode = countryToCode[countryName] || countryName.toLowerCase().substring(0, 2);
+        if (countryName.toLowerCase().includes("usa")) flagCode = "us";
+
+        const addSession = (sessionName, dateStr, timeStr) => {
+            if (!dateStr || !timeStr) return;
+            const dateObj = new Date(`${dateStr}T${timeStr}`);
+            const dayName = dateObj.toLocaleDateString('tr-TR', { weekday: 'long' });
+            const dayAndMonth = dateObj.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' });
+
+            finalEvents.push({
+                id: `${race.season}_${race.round}_${sessionName.replace(/\s/g, '')}`,
+                season: race.season,
+                fixedDate: `${dayAndMonth} ${dayName}`,
+                fixedTime: dateObj.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }),
+                timestamp: dateObj.getTime(),
+                broadcaster: "beIN Sports / F1 TV",
+                grandPrix: race.raceName,
+                sessionName: sessionName,
+                trackName: race.Circuit.circuitName,
+                circuitStats: { laps: stats.laps, length: stats.length, record: stats.record },
+                countryLogo: F1_LOGO_BASE + flagCode + ".png",
+                tournamentLogo: F1_TOURNAMENT_BASE + circuitId + ".png"
+            });
+        };
+
+        if (race.FirstPractice) addSession("1. Antrenman", race.FirstPractice.date, race.FirstPractice.time);
+        if (race.SecondPractice) addSession("2. Antrenman", race.SecondPractice.date, race.SecondPractice.time);
+        if (race.ThirdPractice) addSession("3. Antrenman", race.ThirdPractice.date, race.ThirdPractice.time);
+        if (race.Qualifying) addSession("Sıralama", race.Qualifying.date, race.Qualifying.time);
+        if (race.Sprint) addSession("Sprint", race.Sprint.date, race.Sprint.time);
+        addSession("Yarış", race.date, race.time);
+    });
+
+    finalEvents.sort((a, b) => a.timestamp - b.timestamp);
+    return finalEvents;
+}
+
 async function updateF1() {
     console.log(`🏎️ Formula 1 güncelleniyor...`);
     try {
-        const response = await fetchData('https://api.jolpi.ca/ergast/f1/current.json');
+        const now = Date.now();
+        let activeSeason = new Date().getFullYear();
+
+        // 1. Önce mevcut sezonu çek
+        let response = await fetchData('https://api.jolpi.ca/ergast/f1/current.json');
         if (!response) {
             console.log("⚠️ F1 API'den yanıt alınamadı.");
             return null;
         }
 
-        const races = response.MRData?.RaceTable?.Races || [];
-        const finalEvents = [];
+        let races = response.MRData?.RaceTable?.Races || [];
+        let finalEvents = parseRacesToEvents(races);
 
-        const countryToCode = {
-            "Bahrain": "bh", "Saudi Arabia": "sa", "Australia": "au", "Japan": "jp",
-            "China": "cn", "USA": "us", "United States": "us", "Italy": "it",
-            "Monaco": "mc", "Canada": "ca", "Spain": "es", "Austria": "at",
-            "UK": "gb", "Hungary": "hu", "Belgium": "be", "Netherlands": "nl",
-            "Azerbaijan": "az", "Singapore": "sg", "Mexico": "mx", "Brazil": "br",
-            "Qatar": "qa", "UAE": "ae"
-        };
+        // 2. Gelecekte yarış kaldı mı kontrol et
+        let upcomingEvent = finalEvents.find(ev => ev.timestamp > now);
 
-        races.forEach(race => {
-            const circuitId = race.Circuit.circuitId;
-            const countryName = race.Circuit.Location.country;
-            const stats = CIRCUIT_DETAILS[circuitId] || { laps: "-", length: "-", record: "-" };
-            let flagCode = countryToCode[countryName] || countryName.toLowerCase().substring(0, 2);
-            if (countryName.toLowerCase().includes("usa")) flagCode = "us";
+        // 3. Eğer bu sezon bittiyse bir sonraki sezonu çek!
+        if (!upcomingEvent) {
+            const nextYear = activeSeason + 1;
+            console.log(`🏁 ${activeSeason} sezonu tamamlanmış! ${nextYear} takvimi kontrol ediliyor...`);
+            
+            const nextYearResponse = await fetchData(`https://api.jolpi.ca/ergast/f1/${nextYear}.json`);
+            const nextRaces = nextYearResponse?.MRData?.RaceTable?.Races || [];
 
-            const addSession = (sessionName, dateStr, timeStr) => {
-                if (!dateStr || !timeStr) return;
-                const dateObj = new Date(`${dateStr}T${timeStr}`);
-                const dayName = dateObj.toLocaleDateString('tr-TR', { weekday: 'long' });
-                const dayAndMonth = dateObj.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' });
-                
-                finalEvents.push({
-                    id: `${race.round}_${sessionName.replace(/\s/g, '')}`,
-                    fixedDate: `${dayAndMonth} ${dayName}`,
-                    fixedTime: dateObj.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }),
-                    timestamp: dateObj.getTime(),
-                    broadcaster: "beIN Sports / F1 TV",
-                    grandPrix: race.raceName,
-                    sessionName: sessionName,
-                    trackName: race.Circuit.circuitName,
-                    circuitStats: { laps: stats.laps, length: stats.length, record: stats.record },
-                    countryLogo: F1_LOGO_BASE + flagCode + ".png",
-                    tournamentLogo: F1_TOURNAMENT_BASE + circuitId + ".png"
-                });
-            };
+            if (nextRaces.length > 0) {
+                activeSeason = nextYear;
+                finalEvents = parseRacesToEvents(nextRaces);
+                upcomingEvent = finalEvents.find(ev => ev.timestamp > now);
+                console.log(`🆕 ${nextYear} sezonu takvimi bulundu ve aktif edildi! (${finalEvents.length} seans)`);
+            } else {
+                console.log(`⏳ ${nextYear} takvimi henüz API'ye düşmemiş.`);
+            }
+        }
 
-            if (race.FirstPractice) addSession("1. Antrenman", race.FirstPractice.date, race.FirstPractice.time);
-            if (race.SecondPractice) addSession("2. Antrenman", race.SecondPractice.date, race.SecondPractice.time);
-            if (race.ThirdPractice) addSession("3. Antrenman", race.ThirdPractice.date, race.ThirdPractice.time);
-            if (race.Qualifying) addSession("Sıralama", race.Qualifying.date, race.Qualifying.time);
-            if (race.Sprint) addSession("Sprint", race.Sprint.date, race.Sprint.time);
-            addSession("Yarış", race.date, race.time);
+        // 4. Firebase'e yükle
+        await uploadToFirebase("f1", {
+            success: true,
+            season: activeSeason,
+            lastUpdated: new Date().toISOString(),
+            totalSessions: finalEvents.length,
+            events: finalEvents
         });
+        console.log(`  ✅ F1 (${activeSeason}) güncellemesi tamamlandı.`);
 
-        finalEvents.sort((a, b) => a.timestamp - b.timestamp);
-        await uploadToFirebase("f1", { success: true, lastUpdated: new Date().toISOString(), totalSessions: finalEvents.length, events: finalEvents });
-        console.log(`  ✅ F1 güncellemesi tamamlandı.`);
-
-        // Sıradaki seansın zamanını bul
-        const now = Date.now();
-        const upcomingEvent = finalEvents.find(ev => ev.timestamp > now);
-        
         return upcomingEvent ? upcomingEvent.timestamp : null;
 
     } catch (error) {
