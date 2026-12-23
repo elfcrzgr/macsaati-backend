@@ -563,7 +563,9 @@ const LEAGUE_NAME_RULES = [
     { re: /^(uefa )?champions league/i,               tr: "UEFA Şampiyonlar Ligi",         logoId: 42,   elite: true },
     { re: /^(uefa )?europa league/i,                  tr: "UEFA Avrupa Ligi",              logoId: 73,   elite: true },
     { re: /^(uefa )?conference league/i,              tr: "UEFA Konferans Ligi",           logoId: 10216, elite: true },
-    { re: /^(uefa )?super cup|^süper kupa/i,          tr: "UEFA Süper Kupa",               logoId: 549,  elite: true },
+    { re: /^super cup/i,                              tr: "İtalya Süper Kupa",             logoId: 222,  elite: true, ccode: 'ITA' },
+    { re: /^(uefa )?super cup|^süper kupa/i,          tr: "UEFA Süper Kupa",               elite: true, intOnly: true },
+    { re: /^super cup|^süper kupa/i,                  tr: "Süper Kupa",                    elite: true },
 
     // 🌍 Uluslararası Turnuvalar ve Diğer Ligler
     { re: /uefa nations league/i,            tr: "UEFA Uluslar Ligi",             logoId: 9806, national: true, elite: true },
@@ -593,6 +595,7 @@ function matchLeagueRule(name, ccode) {
     const isInt = String(ccode || "").toUpperCase() === 'INT';
     for (const r of LEAGUE_NAME_RULES) {
         if (r.intOnly && !isInt) continue;
+        if (r.ccode && r.ccode !== String(ccode || "").toUpperCase()) continue;
         if (r.re.test(String(name || "").trim())) return r;
     }
     return null;
@@ -710,6 +713,7 @@ function turkeyLeagueLogoId(name, ccode) {
     const n = String(name || '').toLowerCase();
     if (/s[üu]per l[iı]g/.test(n)) return 71;
     if (/1\.?\s?lig|first league/.test(n)) return 165;
+    if (/^cup\b|turkish cup|t[üu]rkiye kupas/.test(n)) return 151;
     return null;
 }
 
