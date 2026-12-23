@@ -649,7 +649,7 @@ document.querySelectorAll('.event-list__channels img').forEach(img => {
 
                 // 🌟 AKILLI BEYAZ LİSTE (WHITELIST) FİLTRESİ
                 const validChannels = [
-                    "a haber", "ahaber", "a hbr",
+                    "a haber", "ahaber", "a hbr","ht spor", "htspor",
                     "trt", "bein", "beın", "s sport", "ssport", "tivibu", "smart spor", "spor smart",
                     "d-smart", "euroleague tv", "nba tv", "nba league pass", "prime video", "amazon", "youtube", 
                     "exxen", "tv8", "a spor", "eurosport", "içtimai", "cbc sport", "idman", "az tv", 
@@ -668,9 +668,11 @@ document.querySelectorAll('.event-list__channels img').forEach(img => {
     return validChannels.some(channel => l.includes(channel));
 }))];
 
-                filteredChannels = [...new Set(filteredChannels.map(c =>
-                    /a\s*(haber|hbr)/i.test(c) ? 'A Haber' : c
-                ))];
+                             filteredChannels = [...new Set(filteredChannels.map(c => {
+                    if (/a\s*(haber|hbr)/i.test(c)) return 'A Haber';
+                    if (/ht\s*spor/i.test(c)) return 'HT Spor';
+                    return c;
+                }))];
 
                 if (filteredChannels.length === 0) {
                     console.log(`❓ Kanal tanınmadı: ${mac} | okunan satırlar: ${JSON.stringify(rawChannels)}`);
