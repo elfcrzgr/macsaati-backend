@@ -559,28 +559,29 @@ const NATIONAL_LEAGUES = new Set([77, 50, 44, 289, 9806, 114]);
      
 
 const LEAGUE_NAME_RULES = [
-    // 🏆 Avrupa Kupaları (Sadece UEFA olanları almak için ^ işareti ile baştan eşleşme yapıyoruz)
-    { re: /^(uefa )?champions league/i,               tr: "UEFA Şampiyonlar Ligi",         logoId: 42,   elite: true },
-    { re: /^(uefa )?europa league/i,                  tr: "UEFA Avrupa Ligi",              logoId: 73,   elite: true },
-    { re: /^(uefa )?conference league/i,              tr: "UEFA Konferans Ligi",           logoId: 10216, elite: true },
-    { re: /^super cup/i,                              tr: "İtalya Süper Kupa",             logoId: 222,  elite: true, ccode: 'ITA' },
-    { re: /^(uefa )?super cup|^süper kupa/i,          tr: "UEFA Süper Kupa",               elite: true, intOnly: true },
-    { re: /^super cup|^süper kupa/i,                  tr: "Süper Kupa",                    elite: true },
-    { re: /^super cup/i,                              tr: "Suudi Arabistan Süper Kupa",    logoId: 10074, elite: true, ccode: 'KSA' },
+    // 🏆 Avrupa Kupaları (^ ile baştan eşleşme)
+    { re: /^(uefa )?champions league/i,      tr: "UEFA Şampiyonlar Ligi",         logoId: 42,    elite: true },
+    { re: /^(uefa )?europa league/i,         tr: "UEFA Avrupa Ligi",              logoId: 73,    elite: true },
+    { re: /^(uefa )?conference league/i,     tr: "UEFA Konferans Ligi",           logoId: 10216, elite: true },
+
+    // 🏅 Süper Kupalar: SIRA ÖNEMLİ, ülkeye özel olanlar üstte, genel olan en altta
+    { re: /^super cup/i,                     tr: "İtalya Süper Kupa",             logoId: 222,   elite: true, ccode: 'ITA' },
+    { re: /^super cup/i,                     tr: "Suudi Arabistan Süper Kupa",    logoId: 10074, elite: true, ccode: 'KSA' },
+    { re: /^(uefa )?super cup|^süper kupa/i, tr: "UEFA Süper Kupa",               elite: true, intOnly: true },
+    { re: /^super cup|^süper kupa/i,         tr: "Süper Kupa",                    elite: true },
 
     // 🌍 Uluslararası Turnuvalar ve Diğer Ligler
-    { re: /uefa nations league/i,            tr: "UEFA Uluslar Ligi",             logoId: 9806, national: true, elite: true },
-    { re: /world cup/i,                      tr: "FIFA Dünya Kupası",             logoId: 77,   national: true, elite: true },
-    { re: /^(uefa )?euro(pean championship)?\b/i, tr: "UEFA EURO",              logoId: 50,   national: true, elite: true },
-    { re: /africa cup of nations/i,          tr: "Afrika Uluslar Kupası",         logoId: 289,  national: true, elite: true },
-    { re: /copa america/i,                   tr: "Copa America",                  logoId: 44,   national: true, elite: true },
-    { re: /^friendlies$/i,                   tr: "Uluslararası Hazırlık Maçları", logoId: 114,  national: true, elite: false, intOnly: true },
-    { re: /s[eé]rie a/i,                     tr: "Brezilya Série A",              logoId: 268,  elite: true },
-    { re: /\bmls\b|major league soccer/i,    tr: "MLS",                           logoId: 130,  elite: true },
-    { re: /liga profesional/i,               tr: "Arjantin Liga Profesional",     logoId: 112,  elite: true },
-    { re: /saudi.*league|roshn.*league/i,    tr: "Suudi Arabistan Pro Lig",       logoId: 538,  elite: true }
+    { re: /uefa nations league/i,            tr: "UEFA Uluslar Ligi",             logoId: 9806,  national: true, elite: true },
+    { re: /world cup/i,                      tr: "FIFA Dünya Kupası",             logoId: 77,    national: true, elite: true },
+    { re: /^(uefa )?euro(pean championship)?\b/i, tr: "UEFA EURO",                logoId: 50,    national: true, elite: true },
+    { re: /africa cup of nations/i,          tr: "Afrika Uluslar Kupası",         logoId: 289,   national: true, elite: true },
+    { re: /copa america/i,                   tr: "Copa America",                  logoId: 44,    national: true, elite: true },
+    { re: /^friendlies$/i,                   tr: "Uluslararası Hazırlık Maçları", logoId: 114,   national: true, elite: false, intOnly: true },
+    { re: /s[eé]rie a/i,                     tr: "Brezilya Série A",              logoId: 268,   elite: true, ccode: 'BRA' },
+    { re: /\bmls\b|major league soccer/i,    tr: "MLS",                           logoId: 130,   elite: true },
+    { re: /liga profesional/i,               tr: "Arjantin Liga Profesional",     logoId: 112,   elite: true, ccode: 'ARG' },
+    { re: /saudi.*league|roshn.*league/i,    tr: "Suudi Arabistan Pro Lig",       logoId: 538,   elite: true }
 ];
-
 
 
 
