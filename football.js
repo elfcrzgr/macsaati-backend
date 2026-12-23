@@ -566,6 +566,7 @@ const LEAGUE_NAME_RULES = [
     { re: /^super cup/i,                              tr: "İtalya Süper Kupa",             logoId: 222,  elite: true, ccode: 'ITA' },
     { re: /^(uefa )?super cup|^süper kupa/i,          tr: "UEFA Süper Kupa",               elite: true, intOnly: true },
     { re: /^super cup|^süper kupa/i,                  tr: "Süper Kupa",                    elite: true },
+    { re: /^super cup/i,                              tr: "Suudi Arabistan Süper Kupa",    logoId: 10074, elite: true, ccode: 'KSA' },
 
     // 🌍 Uluslararası Turnuvalar ve Diğer Ligler
     { re: /uefa nations league/i,            tr: "UEFA Uluslar Ligi",             logoId: 9806, national: true, elite: true },
