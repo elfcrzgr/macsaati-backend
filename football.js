@@ -10,7 +10,7 @@ const apn = require('apn');
 const xml2js = require('xml2js');
 //const TEST_ONLY_DEVICE_ID = "A8BEC7C0-4B2A-4405-83B7-7F6182202F13"; // iOS: sadece bu cihaz ("" = herkes)
 const TEST_ONLY_DEVICE_ID = ""; // iOS: sadece bu cihaz ("" = herkes)
-const ANDROID_TEST_ONLY = false;  // Android: true = sadece debug build (test_live), false = tüm Android kullanıcıları
+const ANDROID_TEST_ONLY = false;  // Android: true = sadece debug build (test_live), false = tüm Android kullanıcıturkeyLeagueLogoIdları
 const SEND_IOS = true;           // testte tek platformu denemek için false yapabilirsin
 const SEND_ANDROID = true;
 require('events').EventEmitter.defaultMaxListeners = 100;
@@ -717,6 +717,10 @@ function turkeyLeagueLogoId(name, ccode) {
     if (/^cup\b|turkish cup|t[üu]rkiye kupas/.test(n)) return 151;
     return null;
 }
+function turkeyLeagueName(name, ccode) {
+    return turkeyLeagueLogoId(name, ccode) === 151 ? "Türkiye Kupası" : null;
+}
+
 
 const flagLogo = (code) => `https://raw.githubusercontent.com/${GITHUB_USER}/${REPO_NAME}/main/tennis/logos/${code}.png`;
 
@@ -1542,7 +1546,7 @@ async function updateFootball(targetDates = [getTRDate(0)], isQuickScan = false)
                 homeScore: finalHomeScore,
                 awayScore: finalAwayScore,
                 setScores: [],
-                tournament: (e.rule && e.rule.tr) || footballLeagues[e.leagueId] || e.leagueName,
+                tournament: turkeyLeagueName(e.leagueName, e.ccode) || (e.rule && e.rule.tr) || footballLeagues[e.leagueId] || e.leagueName,
                 timeObj: Object.assign({ currentMinute: st.min }, st.inj1 ? { injuryTime1: st.inj1 } : {}, st.inj2 ? { injuryTime2: st.inj2 } : {})
             });
             if (e.actualStartMs) actualStartById.set(e.id, e.actualStartMs);
