@@ -565,18 +565,35 @@ const LEAGUE_NAME_RULES = [
     { re: /^(uefa )?conference league/i,     tr: "UEFA Konferans Ligi",           logoId: 10216, elite: true },
 
     // 🏅 Süper Kupalar: SIRA ÖNEMLİ, ülkeye özel olanlar üstte, genel olan en altta
-    { re: /^super cup/i,                     tr: "İtalya Süper Kupa",             logoId: 222,   elite: true, ccode: 'ITA' },
-    { re: /^super cup/i,                     tr: "Suudi Arabistan Süper Kupa",    logoId: 10074, elite: true, ccode: 'KSA' },
+    { re: /^super ?cup/i,                    tr: "İtalya Süper Kupa",             logoId: 222,   elite: true, ccode: 'ITA' },
+    { re: /^super ?cup/i,                    tr: "Suudi Arabistan Süper Kupa",    logoId: 10074, elite: true, ccode: 'KSA' },
+    { re: /^super ?cup|^supercopa/i,         tr: "İspanya Süper Kupa",            logoId: 139,   elite: true, ccode: 'ESP' },
+    { re: /^(dfl[- ])?super ?cup/i,          tr: "Almanya Süper Kupa",            logoId: 8924,  elite: true, ccode: 'GER' },
+    { re: /^super ?cup|^troph[ée]e des champions/i, tr: "Fransa Süper Kupa",      logoId: 207,   elite: true, ccode: 'FRA' },
     { re: /^(uefa )?super cup|^süper kupa/i, tr: "UEFA Süper Kupa",               elite: true, intOnly: true },
     { re: /^super cup|^süper kupa/i,         tr: "Süper Kupa",                    elite: true },
 
-    // 🌍 Uluslararası Turnuvalar ve Diğer Ligler
+    // 🏆 Ülke Kupaları
+    { re: /^fa cup/i,                        tr: "İngiltere FA Cup",              logoId: 132,   elite: true, ccode: 'ENG' },
+    { re: /^(efl cup|league cup)/i,          tr: "İngiltere Lig Kupası",          logoId: 133,   elite: true, ccode: 'ENG' },
+    { re: /^community shield/i,              tr: "Community Shield",              logoId: 247,   elite: true, ccode: 'ENG' },
+    { re: /^copa del rey/i,                  tr: "İspanya Kral Kupası",           logoId: 138,   elite: true, ccode: 'ESP' },
+    { re: /^coppa italia/i,                  tr: "İtalya Kupası",                 logoId: 141,   elite: true, ccode: 'ITA' },
+    { re: /^dfb[- ]pokal/i,                  tr: "Almanya Kupası",                logoId: 209,   elite: true, ccode: 'GER' },
+    { re: /^coupe de france/i,               tr: "Fransa Kupası",                 logoId: 134,   elite: true, ccode: 'FRA' },
+    { re: /^knvb/i,                          tr: "Hollanda Kupası",               logoId: 235,   elite: true, ccode: 'NED' },
+    { re: /^ta[çc]a de portugal|^portugal cup/i, tr: "Portekiz Kupası",           logoId: 186,   elite: true, ccode: 'POR' },
+
+    // 🌍 Uluslararası Turnuvalar (Kulüpler Dünya Kupası, Dünya Kupası'nın ÜSTÜNDE kalmalı)
     { re: /uefa nations league/i,            tr: "UEFA Uluslar Ligi",             logoId: 9806,  national: true, elite: true },
+    { re: /club world cup/i,                 tr: "FIFA Kulüpler Dünya Kupası",    logoId: 78,    elite: true },
     { re: /world cup/i,                      tr: "FIFA Dünya Kupası",             logoId: 77,    national: true, elite: true },
     { re: /^(uefa )?euro(pean championship)?\b/i, tr: "UEFA EURO",                logoId: 50,    national: true, elite: true },
     { re: /africa cup of nations/i,          tr: "Afrika Uluslar Kupası",         logoId: 289,   national: true, elite: true },
     { re: /copa america/i,                   tr: "Copa America",                  logoId: 44,    national: true, elite: true },
     { re: /^friendlies$/i,                   tr: "Uluslararası Hazırlık Maçları", logoId: 114,   national: true, elite: false, intOnly: true },
+
+    // ⚽ Diğer Ligler
     { re: /s[eé]rie a/i,                     tr: "Brezilya Série A",              logoId: 268,   elite: true, ccode: 'BRA' },
     { re: /\bmls\b|major league soccer/i,    tr: "MLS",                           logoId: 130,   elite: true },
     { re: /liga profesional/i,               tr: "Arjantin Liga Profesional",     logoId: 112,   elite: true, ccode: 'ARG' },
