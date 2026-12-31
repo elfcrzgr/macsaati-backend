@@ -62,6 +62,8 @@ const LOG_FILTERED_LEAGUES = false;   // true yaparsan filtrelenen ligler loga y
 // 🔥 FIREBASE & APNs
 // =========================================================================
 const CATALOG_DRY_RUN = process.env.FOOTBALL_TEAMS_CATALOG_DRY_RUN === '1';
+const CATALOG_ONLY = process.env.FOOTBALL_TEAMS_CATALOG_ONLY === '1';
+const CATALOG_ONESHOT = CATALOG_DRY_RUN || CATALOG_ONLY;
 let firebaseApp = null;
 let apnProvider = null;
 if (!CATALOG_DRY_RUN) {
@@ -72,14 +74,16 @@ if (!CATALOG_DRY_RUN) {
     }, 'football_app');
     console.log("🔥 [FUTBOL] Firebase Admin başlatıldı.");
 
-    apnProvider = new apn.Provider({
-        token: {
-            key: __dirname + "/AuthKey_9JFB2X7TY9.p8",
-            keyId: "9JFB2X7TY9",
-            teamId: "9MQ7UDX75J"
-        },
-        production: IS_PRODUCTION
-    });
+    if (!CATALOG_ONLY) {
+        apnProvider = new apn.Provider({
+            token: {
+                key: __dirname + "/AuthKey_9JFB2X7TY9.p8",
+                keyId: "9JFB2X7TY9",
+                teamId: "9MQ7UDX75J"
+            },
+            production: IS_PRODUCTION
+        });
+    }
 }
 
 
@@ -236,7 +240,7 @@ function broadcastLiveActivity(channelId, matchId, contentState, isEnd) {
 
 
 
-console.log(`🍏 [FUTBOL] Apple APNs hazır. (Mod: ${IS_PRODUCTION ? "CANLI" : "GELİŞTİRİCİ"})`);
+if (apnProvider) console.log(`🍏 [FUTBOL] Apple APNs hazır. (Mod: ${IS_PRODUCTION ? "CANLI" : "GELİŞTİRİCİ"})`);
 
 // =========================================================================
 // 🧠 GLOBAL HAFIZA
@@ -1594,6 +1598,7 @@ async function loadFootballTeamsCatalog() {
         footballTeamsCatalogLoaded = true;
     } catch (e) {
         console.error('❌ [FAVORİ] football_teams okunamadı:', e.message);
+        if (CATALOG_ONLY) throw e;
     }
 }
 
@@ -1760,10 +1765,11 @@ async function writeFootballTeamCatalogRow(id, name, logo, tournament, priority)
 }
 
 async function refreshFootballTeamsFromLeagues({ dryRun = false } = {}) {
-    if (leagueCatalogRefreshRunning) return;
+    if (leagueCatalogRefreshRunning) return { count: 0, written: 0, failedWrites: 0, leagueErrors: 1 };
     leagueCatalogRefreshRunning = true;
     const jobs = catalogLeagueJobs();
     const collected = new Map(); // id -> { name, logo, tournament, priority }
+    let leagueErrors = 0;
     try {
         if (!dryRun) await loadFootballTeamsCatalog();
         console.log(`⭐ [FAVORİ] Lig takım listeleri çekiliyor (${jobs.length} lig, sırayla)`);
@@ -1771,6 +1777,7 @@ async function refreshFootballTeamsFromLeagues({ dryRun = false } = {}) {
             const job = jobs[i];
             if (Date.now() < fotmobBlockedUntil) {
                 console.log('⚠️ [FAVORİ] FotMob beklemede, lig kataloğu sonra yenilenecek');
+                leagueErrors++;
                 break;
             }
             if (i > 0) await new Promise(r => setTimeout(r, CATALOG_FETCH_GAP_MS));
@@ -1794,6 +1801,7 @@ async function refreshFootballTeamsFromLeagues({ dryRun = false } = {}) {
                     });
                 }
             } catch (e) {
+                leagueErrors++;
                 console.error(`❌ [FAVORİ] lig ${job.id} takım listesi alınamadı:`, e.message);
             }
         }
@@ -1801,14 +1809,16 @@ async function refreshFootballTeamsFromLeagues({ dryRun = false } = {}) {
         if (dryRun) {
             const fener = collected.get('8695');
             console.log(`⭐ [FAVORİ] kuru çalıştırma: ${collected.size} takım, Fenerbahçe=${fener ? `${fener.name} / ${fener.tournament}` : 'YOK'}`);
-            return { count: collected.size, fener: fener || null };
+            return { count: collected.size, written: 0, failedWrites: 0, leagueErrors, fener: fener || null };
         }
 
         let written = 0;
+        let failedWrites = 0;
         for (const [id, row] of collected.entries()) {
             try {
                 if (await writeFootballTeamCatalogRow(id, row.name, row.logo, row.tournament, row.priority)) written++;
             } catch (e) {
+                failedWrites++;
                 console.error(`❌ [FAVORİ] football_teams/${id} yazılamadı:`, e.message);
                 if (/permission|PERMISSION_DENIED/i.test(String(e.message || ''))) {
                     footballTeamsWriteBlocked = true;
@@ -1818,7 +1828,7 @@ async function refreshFootballTeamsFromLeagues({ dryRun = false } = {}) {
         }
         lastLeagueCatalogRefresh = Date.now();
         console.log(`⭐ [FAVORİ] lig kataloğu tamam: ${collected.size} takım, ${written} yazıldı`);
-        return { count: collected.size, written };
+        return { count: collected.size, written, failedWrites, leagueErrors };
     } finally {
         leagueCatalogRefreshRunning = false;
     }
@@ -2598,7 +2608,7 @@ async function handleDetailRequest(snap) {
     }
 }
 
-if (!CATALOG_DRY_RUN) {
+if (!CATALOG_ONESHOT) {
 firebaseApp.database().ref('detail_requests').on('child_added', handleDetailRequest);
 firebaseApp.database().ref('detail_requests').on('child_changed', handleDetailRequest);
 
@@ -2616,10 +2626,29 @@ setInterval(async () => {
 setInterval(() => { cleanupLiveDispatches().catch(() => {}); }, 30 * 60 * 1000);
 }
 // ===== /MAÇ DETAYI =====
-if (CATALOG_DRY_RUN) {
-    refreshFootballTeamsFromLeagues({ dryRun: true })
-        .then(() => process.exit(0))
-        .catch(e => { console.error(e); process.exit(1); });
+async function shutdownCatalogOneshot() {
+    if (firebaseApp) {
+        try { await firebaseApp.delete(); } catch (e) {}
+    }
+}
+
+if (CATALOG_ONESHOT) {
+    console.log(`⭐ [FAVORİ] Tek seferlik katalog modu (yazma=${CATALOG_DRY_RUN ? 'kapalı' : 'açık'})`);
+    refreshFootballTeamsFromLeagues({ dryRun: CATALOG_DRY_RUN })
+        .then(async (result) => {
+            const count = result && result.count || 0;
+            const failedWrites = result && result.failedWrites || 0;
+            const leagueErrors = result && result.leagueErrors || 0;
+            const ok = count > 0 && failedWrites === 0 && leagueErrors === 0 && !footballTeamsWriteBlocked;
+            console.log(`⭐ [FAVORİ] katalog özeti: ${count} takım, yazılan=${result && result.written || 0}, lig hatası=${leagueErrors}, yazma hatası=${failedWrites}`);
+            await shutdownCatalogOneshot();
+            process.exit(ok ? 0 : 1);
+        })
+        .catch(async (e) => {
+            console.error('❌ [FAVORİ] katalog modu başarısız:', e.message);
+            await shutdownCatalogOneshot();
+            process.exit(1);
+        });
 } else {
     main();
 }
