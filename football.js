@@ -61,21 +61,26 @@ const LOG_FILTERED_LEAGUES = false;   // true yaparsan filtrelenen ligler loga y
 // =========================================================================
 // 🔥 FIREBASE & APNs
 // =========================================================================
-const serviceAccount = JSON.parse(fs.readFileSync('./serviceAccountKey.json', 'utf8'));
-const firebaseApp = admin.initializeApp({
-    credential: admin.credential.cert(serviceAccount),
-    databaseURL: "https://macsaati-a743a-default-rtdb.europe-west1.firebasedatabase.app/"
-}, 'football_app');
-console.log("🔥 [FUTBOL] Firebase Admin başlatıldı.");
+const CATALOG_DRY_RUN = process.env.FOOTBALL_TEAMS_CATALOG_DRY_RUN === '1';
+let firebaseApp = null;
+let apnProvider = null;
+if (!CATALOG_DRY_RUN) {
+    const serviceAccount = JSON.parse(fs.readFileSync('./serviceAccountKey.json', 'utf8'));
+    firebaseApp = admin.initializeApp({
+        credential: admin.credential.cert(serviceAccount),
+        databaseURL: "https://macsaati-a743a-default-rtdb.europe-west1.firebasedatabase.app/"
+    }, 'football_app');
+    console.log("🔥 [FUTBOL] Firebase Admin başlatıldı.");
 
-const apnProvider = new apn.Provider({
-    token: {
-        key: __dirname + "/AuthKey_9JFB2X7TY9.p8",
-        keyId: "9JFB2X7TY9",
-        teamId: "9MQ7UDX75J"
-    },
-    production: IS_PRODUCTION
-});
+    apnProvider = new apn.Provider({
+        token: {
+            key: __dirname + "/AuthKey_9JFB2X7TY9.p8",
+            keyId: "9JFB2X7TY9",
+            teamId: "9MQ7UDX75J"
+        },
+        production: IS_PRODUCTION
+    });
+}
 
 
 
@@ -244,6 +249,9 @@ const triggeredMatches = new Set();
 const footballTeamsWritten = new Map(); // teamId -> name|logo|tournament
 let footballTeamsCatalogLoaded = false;
 let footballTeamsWriteBlocked = false;
+let leagueCatalogRefreshRunning = false;
+let lastLeagueCatalogRefresh = 0;
+const footballTeamCatalogPriority = new Map();
 let teamFollowersByTeam = {};
 let teamFollowersListenerStarted = false;
 const liveDispatchLocks = new Set();
@@ -659,7 +667,7 @@ const getFootBroadcaster = (leagueId, hName, aName, leagueName) => {
 };
 
 const teamTranslations = {
-    "turkey": "Türkiye", "türkiye": "Türkiye", "germany": "Almanya", "france": "Fransa",
+    "turkey": "Türkiye", "türkiye": "Türkiye", "turkiye": "Türkiye", "germany": "Almanya", "france": "Fransa",
     "england": "İngiltere", "spain": "İspanya", "italy": "İtalya", "portugal": "Portekiz",
     "netherlands": "Hollanda", "belgium": "Belçika", "switzerland": "İsviçre", "austria": "Avusturya",
     "croatia": "Hırvatistan", "denmark": "Danimarka", "sweden": "İsveç", "norway": "Norveç",
@@ -715,8 +723,33 @@ const translateTeam = (name) => {
     return name;
 };
 
+// Tam takım kataloğu: footballLeagues + isAllowedLeague'in kabul ettiği ek lig/kupa ID'leri.
+// Puan yüksek olan turnuva adı katalogda kalır (lig, kupadan önce).
+const CATALOG_LEAGUE_EXTRAS = [
+    { id: 165, tournament: "Türkiye 1. Lig", priority: 90, national: false },
+    { id: 151, tournament: "Türkiye Kupası", priority: 40, national: false },
+    { id: 166, tournament: "Türkiye Süper Kupa", priority: 40, national: false },
+    { id: 9807, tournament: "UEFA Uluslar Ligi", priority: 80, national: true },
+    { id: 9808, tournament: "UEFA Uluslar Ligi", priority: 80, national: true },
+    { id: 9809, tournament: "UEFA Uluslar Ligi", priority: 80, national: true },
+    { id: 10611, tournament: "UEFA Şampiyonlar Ligi", priority: 55, national: false },
+    { id: 10613, tournament: "UEFA Avrupa Ligi", priority: 55, national: false },
+    { id: 10615, tournament: "UEFA Konferans Ligi", priority: 55, national: false },
+    { id: 132, tournament: "İngiltere FA Cup", priority: 40, national: false },
+    { id: 133, tournament: "İngiltere Lig Kupası", priority: 40, national: false },
+    { id: 138, tournament: "İspanya Kral Kupası", priority: 40, national: false },
+    { id: 141, tournament: "İtalya Kupası", priority: 40, national: false },
+    { id: 209, tournament: "Almanya Kupası", priority: 40, national: false },
+    { id: 134, tournament: "Fransa Kupası", priority: 40, national: false },
+    { id: 235, tournament: "Hollanda Kupası", priority: 40, national: false },
+    { id: 186, tournament: "Portekiz Kupası", priority: 40, national: false },
+    { id: 78, tournament: "FIFA Kulüpler Dünya Kupası", priority: 50, national: false }
+];
+const CATALOG_REFRESH_MS = 24 * 60 * 60 * 1000;
+const CATALOG_FETCH_GAP_MS = 700;
+
 const nationalTeamCodes = {
-    "turkey": "tr", "türkiye": "tr", "germany": "de", "france": "fr", "england": "en",
+    "turkey": "tr", "türkiye": "tr", "turkiye": "tr", "germany": "de", "france": "fr", "england": "en",
     "spain": "es", "italy": "it", "portugal": "pt", "netherlands": "nl", "belgium": "be",
     "switzerland": "ch", "austria": "at", "croatia": "hr", "brazil": "br", "argentina": "ar",
     "usa": "us", "united states": "us", "mexico": "mx", "ecuador": "ec", "south korea": "kr", "japan": "jp",
@@ -1573,9 +1606,11 @@ async function upsertFootballTeamsFromCache() {
         if (!id) return;
         const name = String(team.name || '');
         const logo = String(team.logo || '');
-        const tour = String(tournament || '');
+        const existing = footballTeamsWritten.get(id);
+        // Lig kataloğu zaten yazdıysa maç penceresindeki kupa/turnuva adı onun yerini almasın.
+        const tour = existing ? String(existing.split('|')[2] || tournament || '') : String(tournament || '');
         const sig = `${name}|${logo}|${tour}`;
-        if (footballTeamsWritten.get(id) === sig) return;
+        if (existing === sig) return;
         pending.push({ id, name, logo, tournament: tour, sig });
     };
     for (const match of globalFootballCache.values()) {
@@ -1600,6 +1635,199 @@ async function upsertFootballTeamsFromCache() {
         }
     }
     if (pending.length) console.log(`⭐ [FAVORİ] football_teams güncellendi: ${pending.length} takım`);
+}
+
+function catalogLeagueJobs() {
+    const jobs = [];
+    const seen = new Set();
+    for (const [idRaw, tournament] of Object.entries(footballLeagues)) {
+        const id = Number(idRaw);
+        const national = NATIONAL_LEAGUES.has(id);
+        const cup = [42, 73, 10216].includes(id);
+        jobs.push({
+            id,
+            tournament,
+            national,
+            priority: national ? 80 : (cup ? 70 : 100)
+        });
+        seen.add(id);
+    }
+    for (const extra of CATALOG_LEAGUE_EXTRAS) {
+        if (seen.has(extra.id)) continue;
+        jobs.push(extra);
+        seen.add(extra.id);
+    }
+    return jobs;
+}
+
+function catalogTeamLogo(id, rawName, national) {
+    if (national) {
+        const code = nationalTeamCodes[String(rawName || '').toLowerCase().trim()];
+        if (code) return flagLogo(code);
+    }
+    return fotmobTeamLogo(id);
+}
+
+function collectTeamsFromLeaguePage(pageProps) {
+    const teams = new Map();
+    const add = (id, name) => {
+        const key = teamIdKey(id);
+        if (!key || !name) return;
+        if (YOUTH_RE.test(String(name)) || WOMEN_RE.test(String(name))) return;
+        if (!teams.has(key)) teams.set(key, String(name));
+    };
+    const takeRows = (rows) => {
+        if (!Array.isArray(rows)) return;
+        for (const row of rows) add(row && row.id, row && row.name);
+    };
+    const takeTableBlock = (block) => {
+        const data = block && block.data ? block.data : block;
+        if (!data || typeof data !== 'object') return;
+        const table = data.table;
+        if (table && Array.isArray(table.all)) takeRows(table.all);
+        if (Array.isArray(data.tables)) {
+            for (const sub of data.tables) {
+                const subTable = sub && sub.table;
+                if (subTable && Array.isArray(subTable.all)) takeRows(subTable.all);
+                else if (Array.isArray(subTable)) takeRows(subTable);
+            }
+        }
+    };
+    const table = pageProps && pageProps.table;
+    if (Array.isArray(table)) table.forEach(takeTableBlock);
+    else if (table) takeTableBlock(table);
+
+    const matches = pageProps && pageProps.fixtures && pageProps.fixtures.allMatches;
+    if (Array.isArray(matches)) {
+        for (const match of matches) {
+            add(match && match.home && match.home.id, match && match.home && match.home.name);
+            add(match && match.away && match.away.id, match && match.away && match.away.name);
+        }
+    }
+    return teams;
+}
+
+async function fetchFotMobLeaguePage(leagueId) {
+    if (Date.now() < fotmobBlockedUntil) return null;
+    const res = await fetch(`https://www.fotmob.com/leagues/${leagueId}`, {
+        signal: timeoutSignal(15000),
+        headers: {
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+            "Accept": "text/html,application/xhtml+xml",
+            "Accept-Language": "tr-TR,tr;q=0.9"
+        }
+    });
+    if (!res.ok) {
+        if (res.status === 403 || res.status === 429) {
+            fotmobBlockedUntil = Date.now() + 10 * MINUTE_MS;
+            console.log("⛔ FotMob istekleri 10 dakika durduruldu.");
+        }
+        throw new Error(`HTTP ${res.status}`);
+    }
+    const html = await res.text();
+    const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+    if (!m) throw new Error('__NEXT_DATA__ bulunamadı');
+    const pageProps = JSON.parse(m[1])?.props?.pageProps;
+    if (!pageProps) throw new Error('pageProps yok');
+    return pageProps;
+}
+
+async function writeFootballTeamCatalogRow(id, name, logo, tournament, priority) {
+    const sig = `${name}|${logo}|${tournament}`;
+    const prevPriority = footballTeamCatalogPriority.get(id) || 0;
+    if (footballTeamsWritten.get(id) === sig && prevPriority >= priority) return false;
+    if (footballTeamsWritten.has(id) && prevPriority > priority) {
+        const [oldName, oldLogo, oldTour] = String(footballTeamsWritten.get(id)).split('|');
+        if (oldName === name && oldLogo === logo) return false;
+        // Daha yüksek öncelikli turnuva adını koru, sadece ad/logo değiştiyse yaz.
+        tournament = oldTour || tournament;
+    }
+    const nextSig = `${name}|${logo}|${tournament}`;
+    if (footballTeamsWritten.get(id) === nextSig) {
+        footballTeamCatalogPriority.set(id, Math.max(prevPriority, priority));
+        return false;
+    }
+    if (footballTeamsWriteBlocked) return false;
+    await withTimeout(firebaseApp.database().ref(`football_teams/${id}`).set({
+        name,
+        logo,
+        tournament,
+        updatedAt: Date.now()
+    }), 8000, 'football_teams yazma');
+    footballTeamsWritten.set(id, nextSig);
+    footballTeamCatalogPriority.set(id, Math.max(prevPriority, priority));
+    return true;
+}
+
+async function refreshFootballTeamsFromLeagues({ dryRun = false } = {}) {
+    if (leagueCatalogRefreshRunning) return;
+    leagueCatalogRefreshRunning = true;
+    const jobs = catalogLeagueJobs();
+    const collected = new Map(); // id -> { name, logo, tournament, priority }
+    try {
+        if (!dryRun) await loadFootballTeamsCatalog();
+        console.log(`⭐ [FAVORİ] Lig takım listeleri çekiliyor (${jobs.length} lig, sırayla)`);
+        for (let i = 0; i < jobs.length; i++) {
+            const job = jobs[i];
+            if (Date.now() < fotmobBlockedUntil) {
+                console.log('⚠️ [FAVORİ] FotMob beklemede, lig kataloğu sonra yenilenecek');
+                break;
+            }
+            if (i > 0) await new Promise(r => setTimeout(r, CATALOG_FETCH_GAP_MS));
+            try {
+                const page = await fetchFotMobLeaguePage(job.id);
+                if (!page) throw new Error('lig sayfası alınamadı');
+                const teams = collectTeamsFromLeaguePage(page);
+                console.log(`⭐ [FAVORİ] lig ${job.id} ${job.tournament}: ${teams.size} takım`);
+                if (job.id === 71) {
+                    const fener = teams.get('8695');
+                    console.log(`⭐ [FAVORİ] Süper Lig Fenerbahçe 8695: ${fener ? fener : 'YOK'}`);
+                }
+                for (const [id, rawName] of teams.entries()) {
+                    const prev = collected.get(id);
+                    if (prev && prev.priority > job.priority) continue;
+                    collected.set(id, {
+                        name: translateTeam(rawName),
+                        logo: catalogTeamLogo(id, rawName, job.national),
+                        tournament: job.tournament,
+                        priority: job.priority
+                    });
+                }
+            } catch (e) {
+                console.error(`❌ [FAVORİ] lig ${job.id} takım listesi alınamadı:`, e.message);
+            }
+        }
+
+        if (dryRun) {
+            const fener = collected.get('8695');
+            console.log(`⭐ [FAVORİ] kuru çalıştırma: ${collected.size} takım, Fenerbahçe=${fener ? `${fener.name} / ${fener.tournament}` : 'YOK'}`);
+            return { count: collected.size, fener: fener || null };
+        }
+
+        let written = 0;
+        for (const [id, row] of collected.entries()) {
+            try {
+                if (await writeFootballTeamCatalogRow(id, row.name, row.logo, row.tournament, row.priority)) written++;
+            } catch (e) {
+                console.error(`❌ [FAVORİ] football_teams/${id} yazılamadı:`, e.message);
+                if (/permission|PERMISSION_DENIED/i.test(String(e.message || ''))) {
+                    footballTeamsWriteBlocked = true;
+                    break;
+                }
+            }
+        }
+        lastLeagueCatalogRefresh = Date.now();
+        console.log(`⭐ [FAVORİ] lig kataloğu tamam: ${collected.size} takım, ${written} yazıldı`);
+        return { count: collected.size, written };
+    } finally {
+        leagueCatalogRefreshRunning = false;
+    }
+}
+
+function scheduleFootballTeamsCatalogRefresh() {
+    if (leagueCatalogRefreshRunning) return;
+    if (lastLeagueCatalogRefresh && Date.now() - lastLeagueCatalogRefresh < CATALOG_REFRESH_MS) return;
+    refreshFootballTeamsFromLeagues().catch(e => console.error('❌ [FAVORİ] lig kataloğu yenilenemedi:', e.message));
 }
 
 function followersForMatch(match) {
@@ -2014,6 +2242,7 @@ async function main() {
     console.log(`⭐ [FAVORİ] Takım dispatch: ${FAVORITE_TEAM_DISPATCH ? 'AÇIK' : 'KAPALI'} (FAVORITE_TEAM_DISPATCH)`);
     console.log("============================================================");
     if (FAVORITE_TEAM_DISPATCH) startTeamFollowersListener();
+    scheduleFootballTeamsCatalogRefresh();
 
     let lastPeriodicUpdate = 0;
     let lastBroadcastersString = "";
@@ -2033,6 +2262,7 @@ async function main() {
             }
 
             await loadExternalBroadcasters();
+            scheduleFootballTeamsCatalogRefresh();
 
             const currentBroadcastersString = JSON.stringify(externalBroadcasters);
             let forceUpdateDueToBroadcasters = false;
@@ -2368,6 +2598,7 @@ async function handleDetailRequest(snap) {
     }
 }
 
+if (!CATALOG_DRY_RUN) {
 firebaseApp.database().ref('detail_requests').on('child_added', handleDetailRequest);
 firebaseApp.database().ref('detail_requests').on('child_changed', handleDetailRequest);
 
@@ -2383,5 +2614,12 @@ setInterval(async () => {
     } catch (e) {}
 }, 30 * 60 * 1000);
 setInterval(() => { cleanupLiveDispatches().catch(() => {}); }, 30 * 60 * 1000);
+}
 // ===== /MAÇ DETAYI =====
-main();
+if (CATALOG_DRY_RUN) {
+    refreshFootballTeamsFromLeagues({ dryRun: true })
+        .then(() => process.exit(0))
+        .catch(e => { console.error(e); process.exit(1); });
+} else {
+    main();
+}
