@@ -66,7 +66,8 @@ const CATALOG_ONLY = process.env.FOOTBALL_TEAMS_CATALOG_ONLY === '1';
 const CATALOG_ONESHOT = CATALOG_DRY_RUN || CATALOG_ONLY;
 let firebaseApp = null;
 let apnProvider = null;
-if (!CATALOG_DRY_RUN) {
+const HAS_SERVICE_ACCOUNT = fs.existsSync('./serviceAccountKey.json');
+if (!CATALOG_DRY_RUN || HAS_SERVICE_ACCOUNT) {
     const serviceAccount = JSON.parse(fs.readFileSync('./serviceAccountKey.json', 'utf8'));
     firebaseApp = admin.initializeApp({
         credential: admin.credential.cert(serviceAccount),
@@ -74,7 +75,7 @@ if (!CATALOG_DRY_RUN) {
     }, 'football_app');
     console.log("🔥 [FUTBOL] Firebase Admin başlatıldı.");
 
-    if (!CATALOG_ONLY) {
+    if (!CATALOG_ONESHOT) {
         apnProvider = new apn.Provider({
             token: {
                 key: __dirname + "/AuthKey_9JFB2X7TY9.p8",
@@ -1608,8 +1609,8 @@ async function upsertFootballTeamsFromCache() {
     const pending = [];
     const consider = (team, tournament) => {
         const id = teamIdKey(team && team.id);
-        if (!id) return;
         const name = String(team.name || '');
+        if (!isRealCatalogTeam(id, name)) return;
         const logo = String(team.logo || '');
         const existing = footballTeamsWritten.get(id);
         // Lig kataloğu zaten yazdıysa maç penceresindeki kupa/turnuva adı onun yerini almasın.
@@ -1673,12 +1674,59 @@ function catalogTeamLogo(id, rawName, national) {
     return fotmobTeamLogo(id);
 }
 
-function collectTeamsFromLeaguePage(pageProps) {
+function normalizeCatalogTeamName(name) {
+    return String(name || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/ı/g, 'i')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+}
+
+function isPlaceholderTeamName(name) {
+    const n = String(name || '').trim();
+    if (!n) return true;
+    if (/^(winner|loser|tbd|bye)\b/i.test(n)) return true;
+    if (/\b(winner|loser)\b.+\d/i.test(n)) return true;
+    if (/\b(tbd|kazanan[ıi]?|galib[i]?|ma[gğ]lup)\b/i.test(n)) return true;
+    if (/\s(?:-|–|—|vs\.?)\s/i.test(n)) return true;
+    return false;
+}
+
+function isPairingTeamName(name, knownNames) {
+    const n = String(name || '').trim();
+    if (!n.includes('/')) return false;
+    const parts = n.split('/').map(p => normalizeCatalogTeamName(p)).filter(Boolean);
+    if (parts.length < 2) return false;
+    if (!knownNames || knownNames.size === 0) return false;
+    return parts.every(part => knownNames.has(part));
+}
+
+function isRealCatalogTeam(id, name, knownNames) {
+    const key = teamIdKey(id);
+    if (!key) return false;
+    const n = String(name || '').trim();
+    if (!n) return false;
+    if (YOUTH_RE.test(n) || WOMEN_RE.test(n)) return false;
+    if (isPlaceholderTeamName(n)) return false;
+    if (isPairingTeamName(n, knownNames)) return false;
+    return true;
+}
+
+function collectTeamsFromLeaguePage(pageProps, knownNames) {
     const teams = new Map();
+    const filtered = [];
     const add = (id, name) => {
         const key = teamIdKey(id);
-        if (!key || !name) return;
-        if (YOUTH_RE.test(String(name)) || WOMEN_RE.test(String(name))) return;
+        if (!key || !name) {
+            if (name) filtered.push({ id: id || '', name: String(name) });
+            return;
+        }
+        if (!isRealCatalogTeam(key, name, knownNames)) {
+            filtered.push({ id: key, name: String(name) });
+            return;
+        }
         if (!teams.has(key)) teams.set(key, String(name));
     };
     const takeRows = (rows) => {
@@ -1709,7 +1757,7 @@ function collectTeamsFromLeaguePage(pageProps) {
             add(match && match.away && match.away.id, match && match.away && match.away.name);
         }
     }
-    return teams;
+    return { teams, filtered };
 }
 
 async function fetchFotMobLeaguePage(leagueId) {
@@ -1769,9 +1817,13 @@ async function refreshFootballTeamsFromLeagues({ dryRun = false } = {}) {
     leagueCatalogRefreshRunning = true;
     const jobs = catalogLeagueJobs();
     const collected = new Map(); // id -> { name, logo, tournament, priority }
+    const knownCatalogNames = new Set();
+    const filteredExamples = [];
+    const pairingExamples = [];
+    let filteredCount = 0;
     let leagueErrors = 0;
     try {
-        if (!dryRun) await loadFootballTeamsCatalog();
+        if (firebaseApp) await loadFootballTeamsCatalog();
         console.log(`⭐ [FAVORİ] Lig takım listeleri çekiliyor (${jobs.length} lig, sırayla)`);
         for (let i = 0; i < jobs.length; i++) {
             const job = jobs[i];
@@ -1784,7 +1836,14 @@ async function refreshFootballTeamsFromLeagues({ dryRun = false } = {}) {
             try {
                 const page = await fetchFotMobLeaguePage(job.id);
                 if (!page) throw new Error('lig sayfası alınamadı');
-                const teams = collectTeamsFromLeaguePage(page);
+                const extracted = collectTeamsFromLeaguePage(page, knownCatalogNames);
+                const teams = extracted.teams;
+                for (const rawName of teams.values()) knownCatalogNames.add(normalizeCatalogTeamName(rawName));
+                for (const row of extracted.filtered) {
+                    filteredCount++;
+                    if (filteredExamples.length < 8) filteredExamples.push(`${row.id} ${row.name}`);
+                    if (String(row.name).includes('/') && pairingExamples.length < 6) pairingExamples.push(`${row.id} ${row.name}`);
+                }
                 console.log(`⭐ [FAVORİ] lig ${job.id} ${job.tournament}: ${teams.size} takım`);
                 if (job.id === 71) {
                     const fener = teams.get('8695');
@@ -1806,10 +1865,48 @@ async function refreshFootballTeamsFromLeagues({ dryRun = false } = {}) {
             }
         }
 
+        // İkinci geçiş: eşleşme yer tutucuları, iki kulüp adı da katalogda varsa elenir.
+        for (const [id, rawName] of Array.from(collected.entries()).map(([id, row]) => [id, row.name])) {
+            if (!isRealCatalogTeam(id, rawName, knownCatalogNames)) {
+                collected.delete(id);
+                filteredCount++;
+                if (filteredExamples.length < 8) filteredExamples.push(`${id} ${rawName}`);
+            }
+        }
+        const fenerRows = [...collected.entries()].filter(([id, row]) => id === '8695' || /fenerbah/i.test(row.name));
+        const galaRows = [...collected.entries()].filter(([id, row]) => /galatasaray/i.test(row.name));
+        console.log(`⭐ [FAVORİ] süzülen yer tutucu: ${filteredCount}`);
+        if (filteredExamples.length) console.log(`⭐ [FAVORİ] süzülen örnekler: ${filteredExamples.join(' | ')}`);
+        if (pairingExamples.length) console.log(`⭐ [FAVORİ] süzülen eşleşmeler: ${pairingExamples.join(' | ')}`);
+        console.log(`⭐ [FAVORİ] Fenerbahçe kayıtları: ${fenerRows.map(([id, row]) => `${id} ${row.name}`).join(' | ') || 'YOK'}`);
+        console.log(`⭐ [FAVORİ] Galatasaray kayıtları: ${galaRows.map(([id, row]) => `${id} ${row.name}`).join(' | ') || 'YOK'}`);
+
+        let deleted = 0;
+        const deleteExamples = [];
+        if (CATALOG_ONLY && firebaseApp && footballTeamsCatalogLoaded) {
+            for (const [id, sig] of footballTeamsWritten.entries()) {
+                const name = String(sig).split('|')[0] || '';
+                if (isRealCatalogTeam(id, name, knownCatalogNames)) continue;
+                deleted++;
+                if (deleteExamples.length < 8) deleteExamples.push(`${id} ${name}`);
+                if (!dryRun && !footballTeamsWriteBlocked) {
+                    try {
+                        await withTimeout(firebaseApp.database().ref(`football_teams/${id}`).remove(), 8000, 'football_teams silme');
+                        footballTeamsWritten.delete(id);
+                    } catch (e) {
+                        console.error(`❌ [FAVORİ] football_teams/${id} silinemedi:`, e.message);
+                    }
+                }
+            }
+            console.log(`⭐ [FAVORİ] ${dryRun ? 'silinecek' : 'silinen'} geçersiz kayıt: ${deleted}${deleteExamples.length ? ' | ' + deleteExamples.join(' | ') : ''}`);
+        } else if (CATALOG_ONLY && dryRun) {
+            console.log('⭐ [FAVORİ] silinecek kayıt taraması atlandı: Firebase yok, yalnızca FotMob süzgeci çalıştı');
+        }
+
         if (dryRun) {
             const fener = collected.get('8695');
             console.log(`⭐ [FAVORİ] kuru çalıştırma: ${collected.size} takım, Fenerbahçe=${fener ? `${fener.name} / ${fener.tournament}` : 'YOK'}`);
-            return { count: collected.size, written: 0, failedWrites: 0, leagueErrors, fener: fener || null };
+            return { count: collected.size, written: 0, failedWrites: 0, leagueErrors, deleted, fener: fener || null };
         }
 
         let written = 0;
