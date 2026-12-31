@@ -3,7 +3,7 @@ const _origErr = console.error.bind(console);
 const _ts = () => new Date().toLocaleTimeString('tr-TR', { timeZone: 'Europe/Istanbul', hour12: false });
 console.log = (...a) => _origLog(`[${_ts()}]`, ...a);
 console.error = (...a) => _origErr(`[${_ts()}]`, ...a);
-console.log("🧩 SÜRÜM: 2026-12-08 koruma-v1 | pid:", process.pid);
+console.log("🧩 SÜRÜM: 2026-12-31 favori-takim-backend | pid:", process.pid);
 const fs = require('fs');
 const admin = require('firebase-admin');
 const apn = require('apn');
@@ -13,6 +13,10 @@ const TEST_ONLY_DEVICE_ID = ""; // iOS: sadece bu cihaz ("" = herkes)
 const ANDROID_TEST_ONLY = false;  // Android: true = sadece debug build (test_live), false = tüm Android kullanıcıturkeyLeagueLogoIdları
 const SEND_IOS = true;           // testte tek platformu denemek için false yapabilirsin
 const SEND_ANDROID = true;
+// Favori takım canlı başlangıcı: varsayılan kapalı. Açmak için: FAVORITE_TEAM_DISPATCH=1
+const FAVORITE_TEAM_DISPATCH = /^(1|true|yes|on)$/i.test(String(process.env.FAVORITE_TEAM_DISPATCH || ''));
+const LIVE_START_MAX_ATTEMPTS = 3;
+const LIVE_DISPATCH_TTL_MS = 6 * 60 * 60 * 1000;
 require('events').EventEmitter.defaultMaxListeners = 100;
 const USE_BROADCAST = true; // true yapınca kanal sistemi devreye girer
 
@@ -237,6 +241,12 @@ const pendingGoalCancel = new Map();
 const globalFootballCache = new Map();
 const dateIndex = new Map(); // tarih -> o tarihte taranan maç id'leri
 const triggeredMatches = new Set();
+const footballTeamsWritten = new Map(); // teamId -> name|logo|tournament
+let footballTeamsCatalogLoaded = false;
+let footballTeamsWriteBlocked = false;
+let teamFollowersByTeam = {};
+let teamFollowersListenerStarted = false;
+const liveDispatchLocks = new Set();
 const seenUnknownStatuses = new Set();
 const seenUnknownLeagues = new Set();
 let lastLiveRawLog = 0;
@@ -995,11 +1005,21 @@ async function sendPush(id, title, body, imageUrl = null, matchData = null) {
 
     try {
         const payload = {
-            topic: `match_${id}`,
             notification: { title: title, body: body },
             data: { matchId: String(id), type: "match_update", title: String(title), body: String(body), imageUrl: imageUrl || "" },
             apns: { headers: { "apns-push-type": "alert", "apns-priority": "10" }, payload: { aps: { alert: { title: title, body: body }, "mutable-content": 1, sound: "default", category: "MATCH_UPDATE" }, matchId: String(id), type: "match_update" } }
         };
+
+        if (FAVORITE_TEAM_DISPATCH) {
+            const homeTeamId = Number(matchData?.homeTeam?.id) || 0;
+            const awayTeamId = Number(matchData?.awayTeam?.id) || 0;
+            const parts = [`'match_${id}' in topics`];
+            if (homeTeamId > 0) parts.push(`'team_${homeTeamId}' in topics`);
+            if (awayTeamId > 0 && awayTeamId !== homeTeamId) parts.push(`'team_${awayTeamId}' in topics`);
+            payload.condition = parts.join(' || ');
+        } else {
+            payload.topic = `match_${id}`;
+        }
 
         if (matchData) {
             const hName = String(matchData.homeTeam?.name || "Ev Sahibi");
@@ -1383,21 +1403,33 @@ async function checkAndSendNotifications(newMatches) {
 }*/
 
 
-async function triggerPushToStart(matchId) {
-    const match = globalFootballCache.get(matchId);
-    if (!match) return;
+function iosDispatchKey(deviceId, token) {
+    return deviceId ? String(deviceId) : `token_${token}`;
+}
+
+function getCachedMatch(matchId) {
+    return globalFootballCache.get(matchId) || globalFootballCache.get(Number(matchId));
+}
+
+async function triggerPushToStart(matchId, options = null) {
+    const match = getCachedMatch(matchId);
+    const empty = { ok: 0, failed: 0, sentKeys: [], failedKeys: [] };
+    if (!match) return empty;
 
     const db = firebaseApp.database();
-    const [perMatchSnap, globalSnap] = await Promise.all([
-        withTimeout(db.ref(`push_to_start_tokens/${matchId}`).once('value'), 8000, 'Push-to-start token okuma'),
-        withTimeout(db.ref('global_push_tokens').once('value'), 15000, 'Global token okuma')
-    ]);
-
     // token -> deviceId (global olanlar), maça özel olanlar deviceId'siz
     const targets = new Map();
-    for (const t of Object.keys(perMatchSnap.val() || {})) targets.set(t, null);
-    for (const [deviceId, t] of Object.entries(globalSnap.val() || {})) {
-        if (typeof t === 'string' && t.length > 0) targets.set(t, deviceId);
+    if (options && options.targets instanceof Map) {
+        for (const [t, d] of options.targets) targets.set(t, d);
+    } else {
+        const [perMatchSnap, globalSnap] = await Promise.all([
+            withTimeout(db.ref(`push_to_start_tokens/${matchId}`).once('value'), 8000, 'Push-to-start token okuma'),
+            withTimeout(db.ref('global_push_tokens').once('value'), 15000, 'Global token okuma')
+        ]);
+        for (const t of Object.keys(perMatchSnap.val() || {})) targets.set(t, null);
+        for (const [deviceId, t] of Object.entries(globalSnap.val() || {})) {
+            if (typeof t === 'string' && t.length > 0) targets.set(t, deviceId);
+        }
     }
 
     if (TEST_ONLY_DEVICE_ID) {
@@ -1405,7 +1437,7 @@ async function triggerPushToStart(matchId) {
         if (d !== TEST_ONLY_DEVICE_ID) targets.delete(t);
     }
 }
-    if (targets.size === 0) return;
+    if (targets.size === 0) return empty;
     console.log(`🚀 [PUSH-TO-START] ${match.homeTeam.name} - ${match.awayTeam.name}: ${targets.size} cihaza gönderiliyor`);
 
     const cleanHomeScore = match.homeScore && match.homeScore !== "-" ? Number(match.homeScore) : 0;
@@ -1447,30 +1479,38 @@ async function triggerPushToStart(matchId) {
 
     const entries = Array.from(targets.entries());
     let ok = 0, failed = 0;
+    const sentKeys = [];
+    const failedKeys = [];
     for (let i = 0; i < entries.length; i += 50) {
         await Promise.all(entries.slice(i, i + 50).map(async ([token, deviceId]) => {
+            const key = iosDispatchKey(deviceId, token);
             try {
                 const result = await withTimeout(apnProvider.send(makeNotification(), token), 8000, 'APNs');
                 if (result.failed.length > 0) {
                     failed++;
+                    failedKeys.push(key);
                     const err = result.failed[0];
                     const reason = err.response ? err.response.reason : err.error;
                     if ((reason === 'BadDeviceToken' || reason === 'Unregistered') && deviceId) {
                         await db.ref(`global_push_tokens/${deviceId}`).remove();
                     }
-                } else ok++;
-            } catch (e) { failed++; }
+                } else {
+                    ok++;
+                    sentKeys.push(key);
+                }
+            } catch (e) { failed++; failedKeys.push(key); }
         }));
     }
     console.log(`🚀 [PUSH-TO-START] Bitti: ${ok} başarılı, ${failed} başarısız`);
+    return { ok, failed, sentKeys, failedKeys };
 }
 
 
-async function triggerAndroidLiveStart(matchId) {
-    const match = globalFootballCache.get(matchId);
-    if (!match) return;
+async function triggerAndroidLiveStart(matchId, topicOverride = null) {
+    const match = getCachedMatch(matchId);
+    if (!match) return false;
     // Test modunda (TEST_ONLY_DEVICE_ID dolu) sadece debug build'e, değilse tüm Android kullanıcılarına
-    const topic = ANDROID_TEST_ONLY ? "test_live" : "genel_duyurular";
+    const topic = topicOverride || (ANDROID_TEST_ONLY ? "test_live" : "genel_duyurular");
     const message = {
         topic,
         data: {
@@ -1484,12 +1524,328 @@ async function triggerAndroidLiveStart(matchId) {
             awayLogo: String(match.awayTeam.logo || ""),
             homeScore: (match.homeScore && match.homeScore !== "-") ? String(match.homeScore) : "0",
             awayScore: (match.awayScore && match.awayScore !== "-") ? String(match.awayScore) : "0",
-            liveMinute: match.liveMinute ? String(match.liveMinute) : String(match.fixedTime || "")
+            liveMinute: match.liveMinute ? String(match.liveMinute) : String(match.fixedTime || ""),
+            homeTeamId: String(match.homeTeam?.id || 0),
+            awayTeamId: String(match.awayTeam?.id || 0)
         },
         android: { priority: "high", ttl: 10 * 60 * 1000 }
     };
     await withTimeout(firebaseApp.messaging().send(message), 10000, 'Android canlı kart');
     console.log(`🤖 [ANDROID-CANLI] ${match.homeTeam.name} - ${match.awayTeam.name} → ${topic}`);
+    return true;
+}
+
+function teamIdKey(id) {
+    const n = Number(id);
+    return Number.isFinite(n) && n > 0 ? String(n) : '';
+}
+
+function startTeamFollowersListener() {
+    if (teamFollowersListenerStarted) return;
+    teamFollowersListenerStarted = true;
+    firebaseApp.database().ref('team_followers').on('value', snap => {
+        teamFollowersByTeam = snap.val() || {};
+    }, err => {
+        console.error('❌ [FAVORİ] team_followers dinlenemedi:', err.message);
+    });
+}
+
+async function loadFootballTeamsCatalog() {
+    if (footballTeamsCatalogLoaded) return;
+    try {
+        const snap = await withTimeout(firebaseApp.database().ref('football_teams').once('value'), 15000, 'football_teams okuma');
+        for (const [id, row] of Object.entries(snap.val() || {})) {
+            if (!row) continue;
+            footballTeamsWritten.set(String(id), `${row.name || ''}|${row.logo || ''}|${row.tournament || ''}`);
+        }
+        footballTeamsCatalogLoaded = true;
+    } catch (e) {
+        console.error('❌ [FAVORİ] football_teams okunamadı:', e.message);
+    }
+}
+
+async function upsertFootballTeamsFromCache() {
+    if (footballTeamsWriteBlocked) return;
+    await loadFootballTeamsCatalog();
+    const pending = [];
+    const consider = (team, tournament) => {
+        const id = teamIdKey(team && team.id);
+        if (!id) return;
+        const name = String(team.name || '');
+        const logo = String(team.logo || '');
+        const tour = String(tournament || '');
+        const sig = `${name}|${logo}|${tour}`;
+        if (footballTeamsWritten.get(id) === sig) return;
+        pending.push({ id, name, logo, tournament: tour, sig });
+    };
+    for (const match of globalFootballCache.values()) {
+        consider(match.homeTeam, match.tournament);
+        consider(match.awayTeam, match.tournament);
+    }
+    for (const row of pending) {
+        try {
+            await withTimeout(firebaseApp.database().ref(`football_teams/${row.id}`).set({
+                name: row.name,
+                logo: row.logo,
+                tournament: row.tournament,
+                updatedAt: Date.now()
+            }), 8000, 'football_teams yazma');
+            footballTeamsWritten.set(row.id, row.sig);
+        } catch (e) {
+            console.error(`❌ [FAVORİ] football_teams/${row.id} yazılamadı:`, e.message);
+            if (/permission|PERMISSION_DENIED/i.test(String(e.message || ''))) {
+                footballTeamsWriteBlocked = true;
+                break;
+            }
+        }
+    }
+    if (pending.length) console.log(`⭐ [FAVORİ] football_teams güncellendi: ${pending.length} takım`);
+}
+
+function followersForMatch(match) {
+    const devices = new Map();
+    const teamIds = [teamIdKey(match.homeTeam && match.homeTeam.id), teamIdKey(match.awayTeam && match.awayTeam.id)];
+    for (const teamId of teamIds) {
+        if (!teamId) continue;
+        const group = teamFollowersByTeam[teamId] || {};
+        for (const [deviceId, info] of Object.entries(group)) {
+            if (!devices.has(deviceId)) devices.set(deviceId, info || {});
+        }
+    }
+    return devices;
+}
+
+function followerTeamIdsWithFans(match) {
+    const ids = [];
+    for (const teamId of [teamIdKey(match.homeTeam && match.homeTeam.id), teamIdKey(match.awayTeam && match.awayTeam.id)]) {
+        if (!teamId || ids.includes(teamId)) continue;
+        const group = teamFollowersByTeam[teamId];
+        if (group && Object.keys(group).length > 0) ids.push(teamId);
+    }
+    return ids;
+}
+
+function liveDispatchHasPendingRetry(rec) {
+    if (!rec || typeof rec !== 'object') return false;
+    const iosAttempts = rec.iosAttempts || {};
+    const iosSent = rec.ios || {};
+    for (const [key, attempts] of Object.entries(iosAttempts)) {
+        if (!iosSent[key] && Number(attempts) > 0 && Number(attempts) < LIVE_START_MAX_ATTEMPTS) return true;
+    }
+    const androidAttempts = rec.androidAttempts || {};
+    const androidSent = rec.android || {};
+    for (const [topic, attempts] of Object.entries(androidAttempts)) {
+        if (!androidSent[topic] && Number(attempts) > 0 && Number(attempts) < LIVE_START_MAX_ATTEMPTS) return true;
+    }
+    if (rec.forced && rec.forcedIosComplete !== true) return true;
+    if (rec.forced && rec.forcedAndroidComplete !== true) return true;
+    if (!rec.forced && rec.favorite === true && rec.favoriteAndroidComplete !== true) return true;
+    return false;
+}
+
+async function cleanupLiveDispatches() {
+    try {
+        const v = (await firebaseApp.database().ref('live_dispatches').once('value')).val() || {};
+        for (const [id, rec] of Object.entries(v)) {
+            const t = rec && (rec.updatedAt || rec.createdAt);
+            if (!t || Date.now() - t > LIVE_DISPATCH_TTL_MS) {
+                await firebaseApp.database().ref(`live_dispatches/${id}`).remove();
+            }
+        }
+    } catch (e) {}
+}
+
+async function dispatchLiveStart(match, { forced, followers }) {
+    const matchId = match.id;
+    const matchKey = String(matchId);
+    if (liveDispatchLocks.has(matchKey)) return;
+    liveDispatchLocks.add(matchKey);
+    const db = firebaseApp.database();
+    const ref = db.ref(`live_dispatches/${matchKey}`);
+
+    try {
+        const now = Date.now();
+        await withTimeout(ref.transaction(current => {
+            if (current && typeof current === 'object') {
+                current.updatedAt = now;
+                if (forced) current.forced = true;
+                if (followers.size > 0) current.favorite = true;
+                return current;
+            }
+            return {
+                createdAt: now,
+                updatedAt: now,
+                forced: !!forced,
+                favorite: followers.size > 0,
+                ios: {},
+                android: {},
+                iosAttempts: {},
+                androidAttempts: {},
+                forcedIosComplete: !forced,
+                forcedAndroidComplete: !forced,
+                favoriteAndroidComplete: followers.size === 0
+            };
+        }), 8000, 'live_dispatches transaction');
+
+        let rec = (await withTimeout(ref.once('value'), 8000, 'live_dispatches okuma')).val() || {};
+        rec.ios = rec.ios || {};
+        rec.android = rec.android || {};
+        rec.iosAttempts = rec.iosAttempts || {};
+        rec.androidAttempts = rec.androidAttempts || {};
+
+        if (forced) {
+            triggeredMatches.add(matchKey);
+            await db.ref(`forced_matches/${matchId}`).set('sent'); // sunucu yeniden başlasa da tekrar gitmesin
+        }
+
+        if (SEND_IOS) {
+            const globalSnap = await withTimeout(db.ref('global_push_tokens').once('value'), 15000, 'Global token okuma');
+            const globalTokens = globalSnap.val() || {};
+            const targets = new Map();
+            const retryOnlyForced = !!(rec.forced && rec.forcedIosComplete);
+
+            if (forced && !retryOnlyForced) {
+                const perMatchSnap = await withTimeout(db.ref(`push_to_start_tokens/${matchId}`).once('value'), 8000, 'Push-to-start token okuma');
+                for (const t of Object.keys(perMatchSnap.val() || {})) targets.set(t, null);
+                for (const [deviceId, t] of Object.entries(globalTokens)) {
+                    if (typeof t === 'string' && t.length > 0) targets.set(t, deviceId);
+                }
+            } else if (retryOnlyForced) {
+                for (const [deviceId, t] of Object.entries(globalTokens)) {
+                    if (typeof t !== 'string' || t.length === 0) continue;
+                    const key = iosDispatchKey(deviceId, t);
+                    const attempts = Number(rec.iosAttempts[key] || 0);
+                    if (!rec.ios[key] && attempts > 0 && attempts < LIVE_START_MAX_ATTEMPTS) targets.set(t, deviceId);
+                }
+                for (const [key, attempts] of Object.entries(rec.iosAttempts)) {
+                    if (!String(key).startsWith('token_')) continue;
+                    if (rec.ios[key] || Number(attempts) <= 0 || Number(attempts) >= LIVE_START_MAX_ATTEMPTS) continue;
+                    targets.set(String(key).slice('token_'.length), null);
+                }
+            }
+
+            for (const [deviceId, info] of followers.entries()) {
+                const platform = String((info && info.platform) || '').toLowerCase();
+                if (platform === 'android') continue;
+                const t = globalTokens[deviceId];
+                if (typeof t === 'string' && t.length > 0) targets.set(t, deviceId);
+            }
+
+            if (TEST_ONLY_DEVICE_ID) {
+                for (const [t, d] of targets) {
+                    if (d !== TEST_ONLY_DEVICE_ID) targets.delete(t);
+                }
+            }
+
+            for (const [token, deviceId] of Array.from(targets.entries())) {
+                const key = iosDispatchKey(deviceId, token);
+                if (rec.ios[key]) {
+                    targets.delete(token);
+                    continue;
+                }
+                if (Number(rec.iosAttempts[key] || 0) >= LIVE_START_MAX_ATTEMPTS) targets.delete(token);
+            }
+
+            if (targets.size > 0) {
+                const result = await triggerPushToStart(matchId, { targets });
+                const updates = { updatedAt: Date.now() };
+                for (const key of result.sentKeys || []) updates[`ios/${key}`] = true;
+                for (const key of result.failedKeys || []) {
+                    updates[`iosAttempts/${key}`] = Number(rec.iosAttempts[key] || 0) + 1;
+                }
+                if (forced) updates.forcedIosComplete = true;
+                await ref.update(updates);
+            } else if (forced && !rec.forcedIosComplete) {
+                await ref.update({ forcedIosComplete: true, updatedAt: Date.now() });
+            }
+        } else if (forced && !rec.forcedIosComplete) {
+            await ref.update({ forcedIosComplete: true, updatedAt: Date.now() });
+        }
+
+        rec = (await withTimeout(ref.once('value'), 8000, 'live_dispatches okuma')).val() || rec;
+        rec.android = rec.android || {};
+        rec.androidAttempts = rec.androidAttempts || {};
+
+        if (SEND_ANDROID) {
+            const topics = [];
+            const retryForcedAndroid = !!(rec.forced && rec.forcedAndroidComplete);
+            if (ANDROID_TEST_ONLY) {
+                if ((forced && !retryForcedAndroid) || followers.size > 0 || liveDispatchHasPendingRetry(rec)) topics.push('test_live');
+            } else if (forced && !retryForcedAndroid) {
+                topics.push('genel_duyurular');
+            } else if (retryForcedAndroid) {
+                const attempts = Number(rec.androidAttempts['genel_duyurular'] || 0);
+                if (!rec.android['genel_duyurular'] && attempts > 0 && attempts < LIVE_START_MAX_ATTEMPTS) topics.push('genel_duyurular');
+            } else {
+                for (const teamId of followerTeamIdsWithFans(match)) topics.push(`team_${teamId}`);
+            }
+
+            const uniqueTopics = [...new Set(topics)];
+            for (const topic of uniqueTopics) {
+                if (rec.android[topic]) continue;
+                if (Number(rec.androidAttempts[topic] || 0) >= LIVE_START_MAX_ATTEMPTS) continue;
+                try {
+                    await triggerAndroidLiveStart(matchId, topic);
+                    await ref.update({ [`android/${topic}`]: true, updatedAt: Date.now() });
+                    rec.android[topic] = true;
+                } catch (e) {
+                    const next = Number(rec.androidAttempts[topic] || 0) + 1;
+                    await ref.update({ [`androidAttempts/${topic}`]: next, updatedAt: Date.now() });
+                    rec.androidAttempts[topic] = next;
+                    console.error(`❌ Android canlı kart hatası (${topic}):`, e.message);
+                }
+            }
+
+            const androidUpdates = { updatedAt: Date.now() };
+            if (forced) {
+                androidUpdates.forcedAndroidComplete = true;
+                if (followers.size > 0) androidUpdates.favoriteAndroidComplete = true;
+            }
+            if (!forced && followers.size > 0) {
+                const needed = ANDROID_TEST_ONLY ? ['test_live'] : followerTeamIdsWithFans(match).map(id => `team_${id}`);
+                androidUpdates.favoriteAndroidComplete = needed.every(topic => rec.android[topic] || Number(rec.androidAttempts[topic] || 0) >= LIVE_START_MAX_ATTEMPTS);
+            }
+            await ref.update(androidUpdates);
+        } else if (forced && !rec.forcedAndroidComplete) {
+            await ref.update({ forcedAndroidComplete: true, updatedAt: Date.now() });
+        }
+    } catch (e) {
+        console.error(`❌ [FAVORİ] canlı başlangıç (${matchKey}):`, e.message);
+    } finally {
+        liveDispatchLocks.delete(matchKey);
+    }
+}
+
+async function runFavoriteAwareLiveDispatch() {
+    startTeamFollowersListener();
+    const db = firebaseApp.database();
+    const [forcedSnapshot, dispatchSnapshot] = await Promise.all([
+        withTimeout(db.ref('forced_matches').once('value'), 8000, 'forced_matches okuma'),
+        withTimeout(db.ref('live_dispatches').once('value'), 8000, 'live_dispatches okuma')
+    ]);
+    const forcedMatches = forcedSnapshot.val() || {};
+    const liveDispatches = dispatchSnapshot.val() || {};
+    const now = Date.now();
+
+    for (const [id, m] of globalFootballCache.entries()) {
+        if (m.status === 'finished') continue;
+        const startsSoon = m.status === 'inprogress' || (m.timestamp - now) <= 5 * MINUTE_MS;
+        if (!startsSoon) continue;
+
+        const matchKey = String(id);
+        const rec = liveDispatches[matchKey] || null;
+        const forcedNow = forcedMatches[matchKey] === true;
+        const followers = followersForMatch(m);
+        const pendingRetry = liveDispatchHasPendingRetry(rec);
+        const newFavoriteFollowers = followers.size > 0 && (!rec || rec.favorite !== true || rec.favoriteAndroidComplete !== true || [...followers.keys()].some(deviceId => {
+            const info = followers.get(deviceId) || {};
+            if (String(info.platform || '').toLowerCase() === 'android') return false;
+            return !(rec.ios && rec.ios[deviceId]);
+        }));
+
+        if (!forcedNow && !pendingRetry && !newFavoriteFollowers) continue;
+        await dispatchLiveStart(m, { forced: forcedNow || !!(rec && rec.forced && pendingRetry), followers });
+    }
 }
 
 // =========================================================================
@@ -1587,6 +1943,7 @@ async function updateFootball(targetDates = [getTRDate(0)], isQuickScan = false)
 
     const matches = Array.from(globalFootballCache.values()).sort((a, b) => a.timestamp - b.timestamp);
 
+    await upsertFootballTeamsFromCache().catch(e => console.error("❌ football_teams güncellemesi atlandı:", e.message));
     await ensureChannelsForActiveMatches(matches).catch(() => {});
     try {
         await withTimeout(checkAndSendNotifications(matches), 60000, 'Bildirim kontrolü');
@@ -1599,6 +1956,9 @@ async function updateFootball(targetDates = [getTRDate(0)], isQuickScan = false)
     const nextMatchTimestamp = findNextMatchTime(globalFootballCache);
 
     try {
+        if (FAVORITE_TEAM_DISPATCH) {
+            await runFavoriteAwareLiveDispatch();
+        } else {
         const forcedSnapshot = await withTimeout(firebaseApp.database().ref('forced_matches').once('value'), 8000, 'forced_matches okuma');
         const forcedMatches = forcedSnapshot.val() || {};
        
@@ -1618,6 +1978,7 @@ for (const [id, m] of globalFootballCache.entries()) {
       if (SEND_IOS) triggerPushToStart(id).catch(e => console.error("❌ Push-to-start hatası:", e.message));
     if (SEND_ANDROID) triggerAndroidLiveStart(id).catch(e => console.error("❌ Android canlı kart hatası:", e.message));
 }
+        }
     } catch (e) {
         console.error("❌ Zorunlu maç kontrolü atlandı:", e.message);
     }
@@ -1650,7 +2011,9 @@ async function main() {
     
     console.log("============================================================");
     console.log("🟢 [FUTBOL - FOTMOB] BAĞIMSIZ SERVİS BAŞLADI");
+    console.log(`⭐ [FAVORİ] Takım dispatch: ${FAVORITE_TEAM_DISPATCH ? 'AÇIK' : 'KAPALI'} (FAVORITE_TEAM_DISPATCH)`);
     console.log("============================================================");
+    if (FAVORITE_TEAM_DISPATCH) startTeamFollowersListener();
 
     let lastPeriodicUpdate = 0;
     let lastBroadcastersString = "";
@@ -2019,5 +2382,6 @@ setInterval(async () => {
         }
     } catch (e) {}
 }, 30 * 60 * 1000);
+setInterval(() => { cleanupLiveDispatches().catch(() => {}); }, 30 * 60 * 1000);
 // ===== /MAÇ DETAYI =====
 main();
