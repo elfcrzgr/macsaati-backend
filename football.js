@@ -1445,6 +1445,28 @@ function iosDispatchKey(deviceId, token) {
     return deviceId ? String(deviceId) : `token_${token}`;
 }
 
+function deviceIdByPushToken(globalTokens) {
+    const map = new Map();
+    for (const [deviceId, token] of Object.entries(globalTokens || {})) {
+        if (typeof token === 'string' && token.length > 0) map.set(token, String(deviceId));
+    }
+    return map;
+}
+
+function iosAlreadyDispatched(rec, deviceId, token) {
+    const ios = (rec && rec.ios) || {};
+    if (deviceId && ios[String(deviceId)]) return true;
+    if (token && ios[`token_${token}`]) return true;
+    return false;
+}
+
+function iosAttemptsFor(rec, deviceId, token) {
+    const attempts = (rec && rec.iosAttempts) || {};
+    const deviceAttempts = deviceId ? Number(attempts[String(deviceId)] || 0) : 0;
+    const tokenAttempts = token ? Number(attempts[`token_${token}`] || 0) : 0;
+    return Math.max(deviceAttempts, tokenAttempts);
+}
+
 function getCachedMatch(matchId) {
     return globalFootballCache.get(matchId) || globalFootballCache.get(Number(matchId));
 }
@@ -1464,8 +1486,10 @@ async function triggerPushToStart(matchId, options = null) {
             withTimeout(db.ref(`push_to_start_tokens/${matchId}`).once('value'), 8000, 'Push-to-start token okuma'),
             withTimeout(db.ref('global_push_tokens').once('value'), 15000, 'Global token okuma')
         ]);
-        for (const t of Object.keys(perMatchSnap.val() || {})) targets.set(t, null);
-        for (const [deviceId, t] of Object.entries(globalSnap.val() || {})) {
+        const globalTokens = globalSnap.val() || {};
+        const deviceByToken = deviceIdByPushToken(globalTokens);
+        for (const t of Object.keys(perMatchSnap.val() || {})) targets.set(t, deviceByToken.get(t) || null);
+        for (const [deviceId, t] of Object.entries(globalTokens)) {
             if (typeof t === 'string' && t.length > 0) targets.set(t, deviceId);
         }
     }
@@ -2073,12 +2097,11 @@ async function dispatchLiveStart(match, { forced, followers }) {
             }
 
             for (const [token, deviceId] of Array.from(targets.entries())) {
-                const key = iosDispatchKey(deviceId, token);
-                if (rec.ios[key]) {
+                if (iosAlreadyDispatched(rec, deviceId, token)) {
                     targets.delete(token);
                     continue;
                 }
-                if (Number(rec.iosAttempts[key] || 0) >= LIVE_START_MAX_ATTEMPTS) targets.delete(token);
+                if (iosAttemptsFor(rec, deviceId, token) >= LIVE_START_MAX_ATTEMPTS) targets.delete(token);
             }
 
             if (targets.size > 0) {
@@ -2148,6 +2171,96 @@ async function dispatchLiveStart(match, { forced, followers }) {
         console.error(`❌ [FAVORİ] canlı başlangıç (${matchKey}):`, e.message);
     } finally {
         liveDispatchLocks.delete(matchKey);
+    }
+}
+
+async function rememberForcedIosTargets(matchId) {
+    const db = firebaseApp.database();
+    const [perMatchSnap, globalSnap] = await Promise.all([
+        withTimeout(db.ref(`push_to_start_tokens/${matchId}`).once('value'), 8000, 'Push-to-start token okuma'),
+        withTimeout(db.ref('global_push_tokens').once('value'), 15000, 'Global token okuma')
+    ]);
+    const globalTokens = globalSnap.val() || {};
+    const deviceByToken = deviceIdByPushToken(globalTokens);
+    const targets = new Map();
+    for (const t of Object.keys(perMatchSnap.val() || {})) targets.set(t, deviceByToken.get(t) || null);
+    for (const [deviceId, t] of Object.entries(globalTokens)) {
+        if (typeof t === 'string' && t.length > 0) targets.set(t, deviceId);
+    }
+    if (TEST_ONLY_DEVICE_ID) {
+        for (const [t, d] of targets) {
+            if (d !== TEST_ONLY_DEVICE_ID) targets.delete(t);
+        }
+    }
+    const updates = { updatedAt: Date.now(), createdAt: Date.now(), forced: true };
+    for (const [token, deviceId] of targets.entries()) {
+        updates[`ios/${iosDispatchKey(deviceId, token)}`] = true;
+    }
+    await db.ref(`live_dispatches/${matchId}`).update(updates);
+}
+
+async function dispatchManualPushToStarts() {
+    if (!SEND_IOS) return;
+    const db = firebaseApp.database();
+    const [tokenSnap, globalSnap, dispatchSnap] = await Promise.all([
+        withTimeout(db.ref('push_to_start_tokens').once('value'), 15000, 'Push-to-start token listesi'),
+        withTimeout(db.ref('global_push_tokens').once('value'), 15000, 'Global token okuma'),
+        withTimeout(db.ref('live_dispatches').once('value'), 8000, 'live_dispatches okuma')
+    ]);
+    const byMatch = tokenSnap.val() || {};
+    const globalTokens = globalSnap.val() || {};
+    const deviceByToken = deviceIdByPushToken(globalTokens);
+    const liveDispatches = dispatchSnap.val() || {};
+    const now = Date.now();
+
+    for (const [matchId, tokenMap] of Object.entries(byMatch)) {
+        const match = getCachedMatch(matchId);
+        if (!match || match.status === 'finished') continue;
+        const startsSoon = match.status === 'inprogress' || (match.timestamp - now) <= 5 * MINUTE_MS;
+        if (!startsSoon) continue;
+        if (!tokenMap || typeof tokenMap !== 'object') continue;
+
+        const matchKey = String(match.id);
+        if (liveDispatchLocks.has(matchKey)) continue;
+        liveDispatchLocks.add(matchKey);
+        try {
+            const ref = db.ref(`live_dispatches/${matchKey}`);
+            await withTimeout(ref.transaction(current => {
+                if (current && typeof current === 'object') {
+                    current.updatedAt = Date.now();
+                    current.manual = true;
+                    return current;
+                }
+                return { createdAt: Date.now(), updatedAt: Date.now(), manual: true, ios: {}, iosAttempts: {} };
+            }), 8000, 'live_dispatches transaction');
+
+            let rec = (await withTimeout(ref.once('value'), 8000, 'live_dispatches okuma')).val() || liveDispatches[matchKey] || {};
+            const targets = new Map();
+            for (const token of Object.keys(tokenMap)) {
+                if (!token) continue;
+                const deviceId = deviceByToken.get(token) || null;
+                // Test modunda cihaz kimliği çözülemeyen token'lar diğer kullanıcılara gitmesin diye atlanır.
+                if (TEST_ONLY_DEVICE_ID && deviceId !== TEST_ONLY_DEVICE_ID) continue;
+                if (iosAlreadyDispatched(rec, deviceId, token)) continue;
+                if (iosAttemptsFor(rec, deviceId, token) >= LIVE_START_MAX_ATTEMPTS) continue;
+                targets.set(token, deviceId);
+            }
+            if (targets.size === 0) continue;
+
+            console.log(`🚀 [MANUEL-TAKIP] ${match.homeTeam.name} - ${match.awayTeam.name}: ${targets.size} token`);
+            const result = await triggerPushToStart(match.id, { targets });
+            const updates = { updatedAt: Date.now(), manual: true };
+            for (const key of result.sentKeys || []) updates[`ios/${key}`] = true;
+            for (const key of result.failedKeys || []) {
+                const prev = Number((rec.iosAttempts && rec.iosAttempts[key]) || 0);
+                updates[`iosAttempts/${key}`] = prev + 1;
+            }
+            await ref.update(updates);
+        } catch (e) {
+            console.error(`❌ [MANUEL-TAKIP] ${matchKey}:`, e.message);
+        } finally {
+            liveDispatchLocks.delete(matchKey);
+        }
     }
 }
 
@@ -2293,6 +2406,7 @@ async function updateFootball(targetDates = [getTRDate(0)], isQuickScan = false)
     try {
         if (FAVORITE_TEAM_DISPATCH) {
             await runFavoriteAwareLiveDispatch();
+            await dispatchManualPushToStarts();
         } else {
         const forcedSnapshot = await withTimeout(firebaseApp.database().ref('forced_matches').once('value'), 8000, 'forced_matches okuma');
         const forcedMatches = forcedSnapshot.val() || {};
@@ -2310,10 +2424,14 @@ for (const [id, m] of globalFootballCache.entries()) {
 
     triggeredMatches.add(String(id));
     await firebaseApp.database().ref(`forced_matches/${id}`).set('sent'); // sunucu yeniden başlasa da tekrar gitmesin
-      if (SEND_IOS) triggerPushToStart(id).catch(e => console.error("❌ Push-to-start hatası:", e.message));
+      if (SEND_IOS) {
+        await rememberForcedIosTargets(id).catch(e => console.error("❌ Zorunlu iOS kayıt hatası:", e.message));
+        triggerPushToStart(id).catch(e => console.error("❌ Push-to-start hatası:", e.message));
+      }
     if (SEND_ANDROID) triggerAndroidLiveStart(id).catch(e => console.error("❌ Android canlı kart hatası:", e.message));
 }
         }
+        await dispatchManualPushToStarts();
     } catch (e) {
         console.error("❌ Zorunlu maç kontrolü atlandı:", e.message);
     }
