@@ -13,8 +13,8 @@ const TEST_ONLY_DEVICE_ID = ""; // iOS: sadece bu cihaz ("" = herkes)
 const ANDROID_TEST_ONLY = false;  // Android: true = sadece debug build (test_live), false = tüm Android kullanıcıturkeyLeagueLogoIdları
 const SEND_IOS = true;           // testte tek platformu denemek için false yapabilirsin
 const SEND_ANDROID = true;
-// Favori takım canlı başlangıcı: varsayılan kapalı. Açmak için: FAVORITE_TEAM_DISPATCH=1
-const FAVORITE_TEAM_DISPATCH = /^(1|true|yes|on)$/i.test(String(process.env.FAVORITE_TEAM_DISPATCH || ''));
+// Favori takım canlı başlangıcı: varsayılan açık. Kapatmak için: FAVORITE_TEAM_DISPATCH=0
+const FAVORITE_TEAM_DISPATCH = !/^(0|false)$/i.test(String(process.env.FAVORITE_TEAM_DISPATCH || '').trim());
 const LIVE_START_MAX_ATTEMPTS = 3;
 const LIVE_DISPATCH_TTL_MS = 6 * 60 * 60 * 1000;
 require('events').EventEmitter.defaultMaxListeners = 100;
